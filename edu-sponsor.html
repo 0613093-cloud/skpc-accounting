@@ -74,8 +74,9 @@ button{-webkit-tap-highlight-color:transparent}
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import {
-    getFirestore, collection, getDocs, onSnapshot
+    getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager
   } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createBooks } from "./js/books-sync.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyCkPtoF5GOq3IjJwoecpJ4e9Dyd7oZQTUU",
@@ -86,27 +87,21 @@ button{-webkit-tap-highlight-color:transparent}
     appId: "1:1035277328486:web:83b462a36a480f9e4a0da7"
   };
   const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
-  const COL_OFF = collection(db, 'skpc_offerings');
-  const COL_SPON = collection(db, 'skpc_sponsors');
-  const COL_EXP = collection(db, 'skpc_expenses');
+  let db;
+  try {
+    db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+  } catch(e) { db = getFirestore(app); }
 
-  // Firebase에서 데이터 로드 → localStorage 저장
-  async function syncData(){
-    try{
-      const [offSnap, sponSnap, expSnap] = await Promise.all([getDocs(COL_OFF), getDocs(COL_SPON), getDocs(COL_EXP)]);
-      const offerings=[]; offSnap.forEach(d=>offerings.push(d.data()));
-      const sponsors=[]; sponSnap.forEach(d=>sponsors.push(d.data()));
-      const expenses=[]; expSnap.forEach(d=>expenses.push(d.data()));
-      localStorage.setItem('accountBook', JSON.stringify(offerings));
-      localStorage.setItem('sponsorBook', JSON.stringify(sponsors));
-      localStorage.setItem('expenseBook', JSON.stringify(expenses));
-      return true;
-    }catch(e){ console.error('[Firebase]', e.message); return false; }
-  }
+  // 장부: 기기에 받아 둔 것 사용, 처음일 때만 전체 받기 → 이후 바뀐 것만 실시간 (js/books-sync.js)
+  // (예전: 열 때마다 헌금·찬조·지출 전체를 읽음)
+  const Books = createBooks(db, {
+    onChange: function(){ if(window._eduReady && typeof loadData==='function') loadData(); }
+  });
 
   window._eduReady = false;
-  syncData().then(function(){ window._eduReady=true; loadData(); });
+  Books.init()
+    .catch(function(e){ console.error('[Firebase]', e.message); })
+    .then(function(){ window._eduReady=true; loadData(); Books.listen(); });
 </script>
 
 <script>

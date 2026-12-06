@@ -420,6 +420,8 @@ button{-webkit-tap-highlight-color:transparent}
     getFirestore, doc, setDoc, getDoc, onSnapshot, deleteField,
     collection, getDocs, deleteDoc, writeBatch
   } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createBooks } from "./js/books-sync.js";
   const firebaseConfig = {
     apiKey: "AIzaSyCkPtoF5GOq3IjJwoecpJ4e9Dyd7oZQTUU",
     authDomain: "skpc-accounting.firebaseapp.com",
@@ -431,7 +433,15 @@ button{-webkit-tap-highlight-color:transparent}
   let db;
   try {
     const fbApp = initializeApp(firebaseConfig);
-    db = getFirestore(fbApp);
+    // 보내지 못한 저장을 브라우저에 보관(새로고침·인터넷 끊김 대비), 빈 값(undefined) 칸 때문에 저장 실패하지 않게
+    try {
+      db = initializeFirestore(fbApp, {
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        ignoreUndefinedProperties: true
+      });
+    } catch(e1) {
+      try { db = initializeFirestore(fbApp, { ignoreUndefinedProperties: true }); } catch(e2) { db = getFirestore(fbApp); }
+    }
     console.log('[Firebase] 앱 초기화 성공');
   } catch(e) {
     console.error('[Firebase] 앱 초기화 실패:', e);
@@ -443,16 +453,20 @@ button{-webkit-tap-highlight-color:transparent}
   const COL_OFF   = collection(db, 'skpc_offerings');
   const COL_EXP   = collection(db, 'skpc_expenses');
   const COL_SPON  = collection(db, 'skpc_sponsors');
+  // 헌금·지출·찬조 장부: 바뀐 것만 주고받음 (js/books-sync.js, index.html 과 같은 방식)
+  const Books = createBooks(db, {
+    onChange: key => { window._fbLiveRefresh && window._fbLiveRefresh(key); },
+    onStatus: st => { window._fbStatus && window._fbStatus(st); }
+  });
+  window._fbBooks = Books;
   // ── 초기 데이터 동기화 ──
   async function syncFromFirestore() {
     try {
       window._fbStatus && window._fbStatus('connecting');
-      const [snap, deptSnap, offSnap, expSnap, sponSnap] = await Promise.all([
+      const [snap, deptSnap] = await Promise.all([
         getDoc(MAIN_DOC),
         getDoc(DEPT_DOC),
-        getDocs(COL_OFF),
-        getDocs(COL_EXP),
-        getDocs(COL_SPON)
+        Books.init()   // 장부: 기기에 받아 둔 것 사용, 처음일 때만 전체 받기
       ]);
       // 부서보고서 전용 DB 복원 (DEPT_DOC)
       if(deptSnap.exists()) {
@@ -474,19 +488,6 @@ button{-webkit-tap-highlight-color:transparent}
         //   부서보고서 키는 DEPT_DOC에서만 복원 (개별 키 방식)
         // 부서보고서 키는 DEPT_DOC에서 별도 복원됨 (위 deptSnap 처리)
       }
-      // 헌금
-      const offerings = [];
-      offSnap.forEach(d => offerings.push(d.data()));
-      offerings.sort((a,b) => (a.date||'').localeCompare(b.date||''));
-      localStorage.setItem('accountBook', JSON.stringify(offerings));
-      // 지출
-      const expenses = [];
-      expSnap.forEach(d => expenses.push(d.data()));
-      localStorage.setItem('expenseBook', JSON.stringify(expenses));
-      // 찬조
-      const sponsors = [];
-      sponSnap.forEach(d => sponsors.push(d.data()));
-      localStorage.setItem('sponsorBook', JSON.stringify(sponsors));
       console.log('[Firebase] 초기 동기화 완료 ✅');
       window._fbReady = true;
       window._fbStatus && window._fbStatus('online');
@@ -534,25 +535,8 @@ button{-webkit-tap-highlight-color:transparent}
       console.warn('[Firebase] config 리스너 오류:', err.message);
       window._fbStatus && window._fbStatus('offline');
     });
-    onSnapshot(COL_OFF, (snap) => {
-      const items = [];
-      snap.forEach(d => items.push(d.data()));
-      items.sort((a,b) => (a.date||'').localeCompare(b.date||''));
-      localStorage.setItem('accountBook', JSON.stringify(items));
-      window._fbLiveRefresh && window._fbLiveRefresh('accountBook');
-    }, (err) => console.warn('[Firebase] offerings 리스너:', err.message));
-    onSnapshot(COL_EXP, (snap) => {
-      const items = [];
-      snap.forEach(d => items.push(d.data()));
-      localStorage.setItem('expenseBook', JSON.stringify(items));
-      window._fbLiveRefresh && window._fbLiveRefresh('expenseBook');
-    }, (err) => console.warn('[Firebase] expenses 리스너:', err.message));
-    onSnapshot(COL_SPON, (snap) => {
-      const items = [];
-      snap.forEach(d => items.push(d.data()));
-      localStorage.setItem('sponsorBook', JSON.stringify(items));
-      window._fbLiveRefresh && window._fbLiveRefresh('sponsorBook');
-    }, (err) => console.warn('[Firebase] sponsors 리스너:', err.message));
+    // 장부 3개: 마지막으로 받은 뒤 바뀐 것만 실시간으로 받음
+    Books.listen();
   }
   // ── 저장 함수들 ──
   window._fbSaveConfig = async function(key, value) {
@@ -592,36 +576,19 @@ button{-webkit-tap-highlight-color:transparent}
       window._fbStatus && window._fbStatus('saved');
     } catch(e) { console.error('[FB] config multi 저장 실패:', e.message); }
   };
+  // 장부 저장: 바뀐 건만 보냄 (예전: 전체를 읽고 지운 뒤 다시 씀 → 500건 넘으면 늘 실패)
   window._fbSaveAll = async function(key, arr) {
-    let colPath;
-    if(key==='accountBook') colPath='skpc_offerings';
-    else if(key==='expenseBook') colPath='skpc_expenses';
-    else if(key==='sponsorBook') colPath='skpc_sponsors';
-    else return;
+    window._lastLocalWrite = Date.now();
     try {
-      window._fbStatus && window._fbStatus('saving');
-      const batch = writeBatch(db);
-      const snapAll = await getDocs(collection(db, colPath));
-      snapAll.forEach(d => batch.delete(d.ref));
-      arr.forEach(item => {
-        if(item.id) batch.set(doc(db, colPath, item.id), item);
-      });
-      await batch.commit();
-      window._fbStatus && window._fbStatus('saved');
+      await Books.save(key, arr);
     } catch(e) {
       console.error('[FB] saveAll 실패:', e.message);
-      window._fbStatus && window._fbStatus('offline');
+      setTimeout(function(){ alert('⚠️ 서버 저장에 실패했습니다.\n입력한 내용은 이 기기에 남아 있고, 다음에 접속하면 다시 보냅니다.\n(오류:'+e.message+')'); }, 100);
     }
   };
   window._fbDeleteItem = async function(colName, id) {
-    let colPath;
-    if(colName==='accountBook') colPath='skpc_offerings';
-    else if(colName==='expenseBook') colPath='skpc_expenses';
-    else if(colName==='sponsorBook') colPath='skpc_sponsors';
-    else return;
-    try {
-      await deleteDoc(doc(db, colPath, id));
-    } catch(e) { console.error('[FB] 삭제 실패:', e.message); }
+    try { await Books.remove(colName, id); }
+    catch(e) { console.error('[FB] 삭제 실패:', e.message); }
   };
   // 상태 메시지 함수
   window._fbStatusMsg = function(msg) {
@@ -629,7 +596,7 @@ button{-webkit-tap-highlight-color:transparent}
     if(txt) txt.textContent = msg;
   };
   // 실행
-  syncFromFirestore().then(() => setupListeners());
+  syncFromFirestore().then(() => { setupListeners(); Books.retryDirty(); });
 </script>
 <script>
 const ST={
