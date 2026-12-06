@@ -1343,15 +1343,25 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
     }
   }
 
+  // [성능] 서버에서 온 내용이 지금 기기에 저장된 것과 글자 하나까지 똑같으면 저장·화면 다시 그리기를 건너뜀
+  //   (접속 직후 리스너 첫 응답 등으로 같은 화면을 여러 번 다시 그리던 것 방지 — 내용이 다르면 예전과 똑같이 반영)
+  function _lsSetIfChanged(k, v){
+    const j = JSON.stringify(v);
+    let cur = null; try{ cur = localStorage.getItem(k); }catch(e){}
+    if(cur === j) return false;
+    try{ localStorage.setItem(k, j); }catch(e){}
+    return true;
+  }
+
   // ── 실시간 리스너 ──
   function setupListeners() {
     // 부서보고서 전용 DB(DEPT_DOC) 실시간 리스너 - 입력 페이지 변경 즉시 반영
     onSnapshot(DEPT_DOC, (dSnap) => {
       if(!dSnap.exists()) return;
       const dData = dSnap.data();
-      Object.keys(dData).forEach(function(k){
-        try{ localStorage.setItem(k, JSON.stringify(dData[k])); }catch(e){}
-      });
+      let dChanged = false;
+      Object.keys(dData).forEach(function(k){ if(_lsSetIfChanged(k, dData[k])) dChanged = true; });
+      if(!dChanged) return;
       // 부서보고서 탭이 열려있으면 자동 갱신
       const activeTab=document.querySelector('.nav-item.active')?.dataset?.tab;
       if(activeTab==='deptreport' && typeof renderDeptReport==='function'){
@@ -1362,16 +1372,18 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
     onSnapshot(MAIN_DOC, (snap) => {
       if(!snap.exists()) return;
       const data = snap.data();
+      let cChanged = false;
       ['offeringTypes','deptTypes','sponsorTypes','recipients',
        'annualBudget','bankActual','deptOfficers','carryover','writers','families','transferDone','famExclude','nameIgnorePrefixes'].forEach(k => {
         if(data[k] !== undefined) {
-          try { localStorage.setItem(k, JSON.stringify(data[k])); } catch(e){}
+          if(_lsSetIfChanged(k, data[k])) cChanged = true;
         }
       });
       Object.keys(data).filter(k=>k.startsWith('specialMemo_')||k.startsWith('genMemo_')||k.startsWith('eduSponBudget_')).forEach(k=>{
-        try { localStorage.setItem(k, JSON.stringify(data[k])); } catch(e){}
+        if(_lsSetIfChanged(k, data[k])) cChanged = true;
       });
       // [제거됨] 레거시 data.deptCustomRows 복원 → 660,000 부활 원인
+      if(!cChanged) return;
       window._fbLiveRefresh && window._fbLiveRefresh('config');
     }, (err) => {
       console.warn('[Firebase] config 리스너 오류:', err.message);
@@ -1399,10 +1411,10 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
         }
         return Object.assign({}, e, {online: onlineVal});
       });
-      localStorage.setItem('accountBook', JSON.stringify(normalized));
       // 캐시 갱신 (다른 기기 변경 반영 시 다음 저장 기준점 업데이트)
       const _c={}; normalized.forEach(e=>{ if(e.id) _c[String(e.id)]=JSON.stringify(e); });
       if(window._fbLastSaved) window._fbLastSaved.accountBook=_c;
+      if(!_lsSetIfChanged('accountBook', normalized)) return;   // 기기 저장본과 똑같음 → 다시 그리지 않음
       window._fbLiveRefresh && window._fbLiveRefresh('accountBook');
     }, (err) => console.warn('[Firebase] offerings 리스너:', err.message));
 
@@ -1411,8 +1423,9 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
       if(window._lastLocalWrite && (Date.now()-window._lastLocalWrite < 5000)) return;
       const items = [];
       snap.forEach(d => items.push(d.data()));
-      localStorage.setItem('expenseBook', JSON.stringify(items));
-      { const _c={}; items.forEach(e=>{ if(e.id) _c[String(e.id)]=JSON.stringify(e); }); if(window._fbLastSaved) window._fbLastSaved.expenseBook=_c; }
+      const _c={}; items.forEach(e=>{ if(e.id) _c[String(e.id)]=JSON.stringify(e); });
+      if(window._fbLastSaved) window._fbLastSaved.expenseBook=_c;
+      if(!_lsSetIfChanged('expenseBook', items)) return;   // 기기 저장본과 똑같음 → 다시 그리지 않음
       window._fbLiveRefresh && window._fbLiveRefresh('expenseBook');
     }, (err) => console.warn('[Firebase] expenses 리스너:', err.message));
 
@@ -1421,8 +1434,9 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
       if(window._lastLocalWrite && (Date.now()-window._lastLocalWrite < 5000)) return;
       const items = [];
       snap.forEach(d => items.push(d.data()));
-      localStorage.setItem('sponsorBook', JSON.stringify(items));
-      { const _c={}; items.forEach(e=>{ if(e.id) _c[String(e.id)]=JSON.stringify(e); }); if(window._fbLastSaved) window._fbLastSaved.sponsorBook=_c; }
+      const _c={}; items.forEach(e=>{ if(e.id) _c[String(e.id)]=JSON.stringify(e); });
+      if(window._fbLastSaved) window._fbLastSaved.sponsorBook=_c;
+      if(!_lsSetIfChanged('sponsorBook', items)) return;   // 기기 저장본과 똑같음 → 다시 그리지 않음
       window._fbLiveRefresh && window._fbLiveRefresh('sponsorBook');
     }, (err) => console.warn('[Firebase] sponsors 리스너:', err.message));
   }
@@ -1564,7 +1578,7 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   syncFromFirestore().then(() => setupListeners());
 </script>
 <!-- SheetJS for Excel export/import -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
 <div class="app">
@@ -5803,17 +5817,37 @@ function getNameIgnore(){
   return v;
 }
 function _escRe(s){return String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+// [성능] 헌금 내역 수만 건마다 설정을 다시 읽고 정규식을 새로 만들던 것을 → 설정이 바뀔 때만 정규식을 만들고, 같은 이름은 결과를 기억해 재사용
+let _ndnKey=null, _ndnRes=[], _ndnMemo=new Map();
+function _ndnPrepare(){
+  let k=null; try{k=localStorage.getItem('nameIgnorePrefixes');}catch(e){}
+  if(_ndnKey!==null&&k===(_ndnKey||null)) return;  // 설정 그대로 → 기억해 둔 정규식 재사용
+  const pres=getNameIgnore().filter(Boolean);
+  try{k=localStorage.getItem('nameIgnorePrefixes');}catch(e){}
+  _ndnKey=k===null?'':k;  // ''=저장값 없음(기본값 사용)
+  _ndnRes=pres.map(function(p){return [
+    new RegExp('^[\\(\\[]?'+_escRe(p)+'[\\)\\]]?\\s*[-–—:·.]*\\s*','u'),
+    new RegExp('\\s*[-–—:·.]*\\s*[\\(\\[]?'+_escRe(p)+'[\\)\\]]?$','u')];});
+  _ndnMemo=new Map();
+}
 function normDonorName(n){
+  _ndnPrepare();
+  const raw=n==null?'':String(n);
+  const hit=_ndnMemo.get(raw); if(hit!==undefined) return hit;
+  const r=_normDonorNameCore(raw);
+  if(_ndnMemo.size>50000) _ndnMemo.clear();
+  _ndnMemo.set(raw,r);
+  return r;
+}
+function _normDonorNameCore(n){
   let s=String(n||'').replace(/\s+/g,' ').trim();
   if(!s) return '';
-  const pres=getNameIgnore().filter(Boolean);
   let changed=true, guard=0;
   while(changed&&guard++<6){
     changed=false;
-    for(const p of pres){
-      const re1=new RegExp('^[\\(\\[]?'+_escRe(p)+'[\\)\\]]?\\s*[-–—:·.]*\\s*','u');
+    for(const pair of _ndnRes){
+      const re1=pair[0], re2=pair[1];
       if(re1.test(s)){const t=s.replace(re1,'').trim(); if(t&&t!==s){s=t;changed=true;}}
-      const re2=new RegExp('\\s*[-–—:·.]*\\s*[\\(\\[]?'+_escRe(p)+'[\\)\\]]?$','u');
       if(re2.test(s)){const t=s.replace(re2,'').trim(); if(t&&t!==s){s=t;changed=true;}}
     }
   }
@@ -6451,6 +6485,13 @@ function _fmFamilyOptions(exceptId){
   return getFamilies().filter(function(f){return f.id!==exceptId;}).sort(function(a,b){return a.name.localeCompare(b.name,'ko');}).map(function(f){return '<option value="'+escH(f.id)+'">'+escH(f.name)+' ('+(f.members||[]).length+')</option>';}).join('');
 }
 function _q(s){return escH(String(s)).replace(/'/g,"\\'");}
+// [성능] 미등록 헌금자마다 가족 목록 전체(<option> 수백 개)를 미리 그리면 화면이 수만 개 요소로 불어나 버벅임 → 펼치는 순간에만 채움
+function _fmFillSel(sel){
+  if(!sel||!sel.dataset.lazy) return;
+  delete sel.dataset.lazy;
+  const last=sel.options[sel.options.length-1];
+  last.insertAdjacentHTML('beforebegin',_fmFamilyOptions(null));
+}
 // 열 구성: 헌금명 전체 or 상위 6 + 기타
 function _fmColumns(d,list){
   if(d.type) return {cols:[d.type],rest:false};
@@ -6467,7 +6508,7 @@ function _fmRowCell(g,c,rest){
 function _fmMembersCell(g,d){
   if(!g.isFamily){
     return '<div class="fm-mem-line"><span class="fm-chip" onclick="gotoMember(\''+_q(g.main)+'\',\''+d.range.from+'\',\''+d.range.to+'\')" title="성도별 내역 보기">상세 →</span>'
-      +'<select class="fsel fm-assign no-print" style="width:auto" title="기존 가족에 추가" onchange="fmAssignSingle(\''+_q(g.main)+'\',this.value);this.selectedIndex=0"><option value="">가족에 추가…</option>'+_fmFamilyOptions(null)+'<option value="__new">+ 새 가족 만들기</option></select></div>';
+      +'<select class="fsel fm-assign no-print" style="width:auto" title="기존 가족에 추가" data-lazy="1" onfocus="_fmFillSel(this)" onmousedown="_fmFillSel(this)" ontouchstart="_fmFillSel(this)" onchange="fmAssignSingle(\''+_q(g.main)+'\',this.value);this.selectedIndex=0"><option value="">가족에 추가…</option><option value="__new">+ 새 가족 만들기</option></select></div>';
   }
   // 가족: 한 줄 요약(칸 높이 고정) → 클릭하면 떠 있는 패널에서 구성원 전체 + 수정
   const open=_fmPop.key===g.key;
@@ -9622,31 +9663,34 @@ function calcMonthly(yr, acct, offs, exps){
   // 직접 입력값 우선, 없으면 관리설정 전년도이월금 자동 사용
   var carry = (directCarry !== null && directCarry !== '') ? parseN(directCarry) : mgmtCarry;
   var cumInc = 0, cumExp = 0;
+  // [성능] 12개월 × 전체 내역을 매달 다시 훑던 것을 → 한 번만 훑어 월별로 나눠 담음 (더하는 순서·결과는 동일)
+  var yrPre = yr + '-';
+  var incByM = [0,0,0,0,0,0,0,0,0,0,0,0,0], expByM = [0,0,0,0,0,0,0,0,0,0,0,0,0];
+  offs.forEach(function(e){
+    if(!e.date || e.date.slice(0,5) !== yrPre) return;
+    var mi = parseInt(e.date.slice(5,7),10); if(!(mi>=1 && mi<=12) || e.date.slice(5,7) !== String(mi).padStart(2,'0')) return;
+    if(acct.incTypes === null){
+      // 일반회계: 특별3개 제외 전부
+      if(!SPECIAL_INC_TYPES.includes(e.type)) incByM[mi] += (e.amount||0);
+    } else {
+      // 특별회계: 정확한 유형 매칭 (exact match)
+      if(acct.incTypes.indexOf(e.type) >= 0) incByM[mi] += (e.amount||0);
+    }
+  });
+  exps.forEach(function(e){
+    if(!e.date || e.date.slice(0,5) !== yrPre) return;
+    var mi = parseInt(e.date.slice(5,7),10); if(!(mi>=1 && mi<=12) || e.date.slice(5,7) !== String(mi).padStart(2,'0')) return;
+    if(acct.expTypes === null){
+      // 일반회계: SPECIAL_EXP_TYPES 제외 전부 (정확한 dept 매칭)
+      if(!SPECIAL_EXP_TYPES.includes(e.dept)) expByM[mi] += (e.amount||0);
+    } else {
+      // 특별회계: 정확한 dept 매칭 (startsWith 제거 → 건축대출금상환적금 오매칭 방지)
+      if(e.dept && acct.expTypes.indexOf(e.dept) >= 0) expByM[mi] += (e.amount||0);
+    }
+  });
   for(var m = 1; m <= 12; m++){
     var ym = yr + '-' + String(m).padStart(2,'0');
-    var moInc = 0, moExp = 0;
-    // 수입: 헌금내역DB
-    offs.forEach(function(e){
-      if(!e.date || e.date.slice(0,7) !== ym) return;
-      if(acct.incTypes === null){
-        // 일반회계: 특별3개 제외 전부
-        if(!SPECIAL_INC_TYPES.includes(e.type)) moInc += (e.amount||0);
-      } else {
-        // 특별회계: 정확한 유형 매칭 (exact match)
-        if(acct.incTypes.indexOf(e.type) >= 0) moInc += (e.amount||0);
-      }
-    });
-    // 지출: 지출내역DB
-    exps.forEach(function(e){
-      if(!e.date || e.date.slice(0,7) !== ym) return;
-      if(acct.expTypes === null){
-        // 일반회계: SPECIAL_EXP_TYPES 제외 전부 (정확한 dept 매칭)
-        if(!SPECIAL_EXP_TYPES.includes(e.dept)) moExp += (e.amount||0);
-      } else {
-        // 특별회계: 정확한 dept 매칭 (startsWith 제거 → 건축대출금상환적금 오매칭 방지)
-        if(e.dept && acct.expTypes.indexOf(e.dept) >= 0) moExp += (e.amount||0);
-      }
-    });
+    var moInc = incByM[m], moExp = expByM[m];
     // 통장간 잔고이동 반영
     var transfers = ST.get('bankbal_transfer_' + ym, []) || [];
     transfers.forEach(function(tr){
