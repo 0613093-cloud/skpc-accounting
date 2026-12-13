@@ -140,9 +140,8 @@ button{-webkit-tap-highlight-color:transparent}
     if(to) to.value=now.toISOString().slice(0,10);
   })();
 
-  window.loadData=function(){
-    const fromDate=document.getElementById('from-date')?.value||'';
-    const toDate=document.getElementById('to-date')?.value||'';
+  // 기간 하나의 교육부찬조 수입·배분·지급을 계산 (화면과 전년 이월 계산이 같이 씀)
+  function calc(fromDate, toDate){
     const allOfferings=getOfferings();
     const allSponsors=getSponsors();
 
@@ -223,20 +222,52 @@ button{-webkit-tap-highlight-color:transparent}
       else paidByDept['기타']+=p.amount;
     });
     const paidTotal=payouts.reduce(function(s,p){return s+p.amount;},0);
+    return {designated:designated, undesigShare:undesigShare, desigTotal:desigTotal, grandTotal:grandTotal, finalDept:finalDept,
+      payouts:payouts, paidByDept:paidByDept, paidTotal:paidTotal, detailRows:detailRows};
+  }
 
-    // 부서별 잔액 = 배분(finalDept) - 지급(paidByDept)
+  // 전년 이월: 2026년부터 조회 시작 연도의 바로 전 해까지, 해마다 (배분 - 지급)을 쌓음.
+  // 미지정 4등분은 해마다 따로 해서, 그 해 화면(1/1~12/31)의 잔액과 같게 맞춘다. 기타 지급은 기타 이월로 넘긴다.
+  const CARRY_FROM=2026;
+  function carryBefore(year){
+    const c={유치부:0,아동부:0,중고등부:0,청년부:0,기타:0};
+    for(let y=CARRY_FROM;y<year;y++){
+      const r=calc(y+'-01-01', y+'-12-31');
+      ['유치부','아동부','중고등부','청년부'].forEach(function(d){ c[d]+=r.finalDept[d]-r.paidByDept[d]; });
+      c.기타-=r.paidByDept.기타;
+    }
+    return c;
+  }
+
+  window.loadData=function(){
+    const fromDate=document.getElementById('from-date')?.value||'';
+    const toDate=document.getElementById('to-date')?.value||'';
+    const R=calc(fromDate, toDate);
+    const designated=R.designated, undesigShare=R.undesigShare, desigTotal=R.desigTotal, grandTotal=R.grandTotal, finalDept=R.finalDept,
+      payouts=R.payouts, paidByDept=R.paidByDept, paidTotal=R.paidTotal, detailRows=R.detailRows;
+
+    // 시작일이 2027년 이후면 전년 이월을 더한다 (시작일이 없으면 전체 기간이라 이월 없음)
+    const fromYear=Number(fromDate.slice(0,4))||0;
+    const showCarry=fromYear>CARRY_FROM;
+    const carry=showCarry?carryBefore(fromYear):{유치부:0,아동부:0,중고등부:0,청년부:0,기타:0};
+    const carryTotal=carry.유치부+carry.아동부+carry.중고등부+carry.청년부+carry.기타;
+
+    // 부서별 잔액 = 이월 + 배분(finalDept) - 지급(paidByDept)
     const balDept={
-      유치부:finalDept.유치부-paidByDept.유치부,
-      아동부:finalDept.아동부-paidByDept.아동부,
-      중고등부:finalDept.중고등부-paidByDept.중고등부,
-      청년부:finalDept.청년부-paidByDept.청년부
+      유치부:carry.유치부+finalDept.유치부-paidByDept.유치부,
+      아동부:carry.아동부+finalDept.아동부-paidByDept.아동부,
+      중고등부:carry.중고등부+finalDept.중고등부-paidByDept.중고등부,
+      청년부:carry.청년부+finalDept.청년부-paidByDept.청년부
     };
-    const balTotal=grandTotal-paidTotal;
+    const balTotal=carryTotal+grandTotal-paidTotal;
+    const carryTh=showCarry?'<th style="text-align:right">전년 이월</th>':'';
+    const carryTd=function(n){ return showCarry?'<td class="num">'+fmtN(n)+'</td>':''; };
 
     // ── 렌더링 ──
     let html='';
     // 통계
     html+='<div class="stat-row">'
+      +(showCarry?'<div class="stat"><div class="stat-lbl">전년 이월 ('+CARRY_FROM+(fromYear-1>CARRY_FROM?'~'+(fromYear-1):'')+'년)</div><div class="stat-val">'+fmtN(carryTotal)+'</div></div>':'')
       +'<div class="stat gold"><div class="stat-lbl">교육부찬조 총액</div><div class="stat-val">'+fmtN(grandTotal)+'</div></div>'
       +'<div class="stat"><div class="stat-lbl">지급 합계</div><div class="stat-val">'+fmtN(paidTotal)+'</div></div>'
       +'<div class="stat"><div class="stat-lbl">잔액</div><div class="stat-val '+(balTotal>=0?'pos':'neg')+'">'+fmtN(balTotal)+'</div></div>'
@@ -244,25 +275,26 @@ button{-webkit-tap-highlight-color:transparent}
 
     // 부서별 배분 + 지급 + 잔액 표
     html+='<div class="card"><div class="card-title">부서별 찬조 합계 · 지급 · 잔액</div>'
-      +'<table><thead><tr><th>부서</th>'
+      +'<table><thead><tr><th>부서</th>'+carryTh
       +'<th style="text-align:right">배분 합계</th>'
       +'<th style="text-align:right">지급액</th>'
       +'<th style="text-align:right">잔액</th></tr></thead><tbody>';
     ['유치부','아동부','중고등부','청년부'].forEach(function(d){
       var bal=balDept[d];
-      html+='<tr><td><span class="badge">'+d+'</span></td>'
+      html+='<tr><td><span class="badge">'+d+'</span></td>'+carryTd(carry[d])
         +'<td class="num" style="color:var(--gold)">'+fmtN(finalDept[d])+'</td>'
         +'<td class="num">'+fmtN(paidByDept[d])+'</td>'
         +'<td class="num '+(bal>=0?'pos':'neg')+'">'+fmtN(bal)+'</td></tr>';
     });
-    // 기타 지급이 있으면 표시
-    if(paidByDept['기타']>0){
-      html+='<tr><td><span class="badge" style="background:#f0f0f0;color:#888">기타</span></td>'
+    // 기타 지급이나 기타 이월이 있으면 표시
+    if(paidByDept['기타']>0||carry.기타){
+      const balEtc=carry.기타-paidByDept['기타'];
+      html+='<tr><td><span class="badge" style="background:#f0f0f0;color:#888">기타</span></td>'+carryTd(carry.기타)
         +'<td class="num">—</td>'
         +'<td class="num">'+fmtN(paidByDept['기타'])+'</td>'
-        +'<td class="num neg">'+fmtN(-paidByDept['기타'])+'</td></tr>';
+        +'<td class="num '+(balEtc>=0?'pos':'neg')+'">'+fmtN(balEtc)+'</td></tr>';
     }
-    html+='<tr class="tot-row"><td>합 계</td>'
+    html+='<tr class="tot-row"><td>합 계</td>'+carryTd(carryTotal)
       +'<td class="num">'+fmtN(grandTotal)+'</td>'
       +'<td class="num">'+fmtN(paidTotal)+'</td>'
       +'<td class="num '+(balTotal>=0?'pos':'neg')+'">'+fmtN(balTotal)+'</td></tr>';
