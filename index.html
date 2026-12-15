@@ -2336,7 +2336,12 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   </div>
   <div id="budget-mgr" class="card hidden">
     <div class="card-title" style="margin-bottom:10px">연간예산 입력</div>
-    <div class="alert alert-info">월간 회계보고 예산 진도율에 사용됩니다.</div>
+    <div class="alert alert-info">월간 회계보고 예산 진도율에 사용됩니다. 연도를 고른 뒤 입력·저장합니다.</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+      <label for="bgt-year" style="font-size:12px;font-weight:700">예산 연도</label>
+      <select id="bgt-year" class="finp" style="max-width:110px" onchange="renderBudgetForm()"></select>
+      <span id="bgt-total" style="font-size:12px;color:var(--g2)"></span>
+    </div>
     <div id="budget-form"></div>
     <button class="btn btn-navy mt12" onclick="saveBudget()">💾 예산 저장</button>
   </div>
@@ -2843,7 +2848,14 @@ function getAccountByName(name){
   return found?found.acct||'':'';
 }
 
-const getBudget=()=>ST.get('annualBudget',DEF_BUDGET);
+// 연간예산: 2027년부터는 annualBudget['2027'] 처럼 연도별 칸을 쓴다. 2026년까지는 예전처럼 맨 위 칸.
+// 연도 없이 부르면 저장된 전체(내보내기용)
+const BUDGET_YEAR_FROM=2027;
+const getBudget=(yr)=>{
+  const b=ST.get('annualBudget',DEF_BUDGET)||{};
+  if(!yr) return b;
+  return Number(yr)>=BUDGET_YEAR_FROM ? (b[String(yr)]||{}) : b;
+};
 
 window.fmtAmt=function(el){
   const raw=el.value.replace(/[^0-9]/g,'');
@@ -4283,6 +4295,35 @@ function sponEduCarry(year){
   return c;
 }
 
+// 월간보고 「교육부찬조 전체」 당년예산
+// - 그해 1/1 ~ toDate 교육부찬조 수입 (헌금 종류·메모·찬조 칸, 찬조내역 종류)
+// - 2027년부터: 전년 남은 금액(전년 당년예산 − 전년 교육부찬조 지출, 전년 마감일까지)을 더함
+// - 직접 입력한 값(eduSponBudget_연도)이 있으면 그 값
+const EDU_SPON_CUT={'2026':'2026-12-27'}; // 2026년은 12/27까지로 마감 (사용자 지시 2026-12-15)
+function eduSponIncome(yr, toDate){
+  const Y=String(yr), inYr=function(e){ return e.date&&e.date.slice(0,4)===Y&&e.date<=toDate; };
+  const has=function(e,k){ return String(e[k]||'').includes('교육부찬조'); };
+  const amt=function(s,e){ return s+Number(e.amount||0); };
+  const off=getOfferings().filter(inYr).filter(function(e){ return has(e,'type')||has(e,'memo')||has(e,'spon'); });
+  const spon=getSponsors().filter(inYr).filter(function(e){ return has(e,'type'); });
+  return off.reduce(amt,0)+spon.reduce(amt,0);
+}
+function eduSponCarryIn(yr){
+  const py=Number(yr)-1;
+  if(py<SPON_CARRY_FROM) return 0;
+  const cut=EDU_SPON_CUT[py]||(py+'-12-31');
+  const spent=getExpenses().filter(function(e){
+    return e.dept==='교육부찬조'&&e.date&&e.date.slice(0,4)===String(py)&&e.date<=cut;
+  }).reduce(function(s,e){ return s+Number(e.amount||0); },0);
+  return eduSponBudgetOf(py, cut).budget-spent;
+}
+function eduSponBudgetOf(yr, toDate){
+  const manual=parseN(ST.get('eduSponBudget_'+yr, 0))||0;
+  const carry=eduSponCarryIn(yr);
+  const auto=eduSponIncome(yr, toDate)+carry;
+  return {auto:auto, manual:manual, carry:carry, budget:manual||auto};
+}
+
 function renderSponDistAndPay(fromDate, toDate){
   const depts=['유치부','아동부','중고등부','청년부'];
   const R=sponEduCore(fromDate||'', toDate||'');
@@ -4574,7 +4615,7 @@ function renderMonthlyGeneral(ym){
     byDeptMo[dept]=moTotal;
   });
 
-  const budget=getBudget();
+  const budget=getBudget(yr);
 
   // ★ 수입 합계 = incTypes 목록 항목들의 합산 (목록에 없는 유형 제외)
   const cuIncTable=incTypes.reduce((s,t)=>s+(byTypeInc[t]||0),0);
@@ -4599,41 +4640,10 @@ function renderMonthlyGeneral(ym){
   const eduSponExp_cu=byDeptCu['교육부찬조']||0;
   // 월계(C): 지출내역DB - 교육부찬조 부서 당월 지출
   const eduSponExp_mo=byDeptMo['교육부찬조']||0;
-  // 당년예산(A): 헌금내역DB(accountBook) → spon(찬조구분)에 교육부찬조 포함된 항목 1월~해당월 누계
-  // cumOff = 해당 연도 1월~해당월 헌금 (이미 위에서 계산됨)
-  // 당년예산(A): 교육부찬조 연누계 (renderSponDistAndPay 동일 로직)
-  var _allOff2=getOfferings(), _allSpon2=getSponsors();
-  // 소스1: 헌금내역 type에 '교육부찬조' 포함
-  var _eduByType=_allOff2.filter(function(e){
-    return e.date&&e.date.slice(0,4)===String(yr)&&monthOf(e.date)<=ym
-      &&String(e.type||'').includes('교육부찬조');
-  });
-  // 소스2: 헌금내역 memo에 '교육부찬조' 포함 (type은 일반)
-  var _eduByMemo=_allOff2.filter(function(e){
-    return e.date&&e.date.slice(0,4)===String(yr)&&monthOf(e.date)<=ym
-      &&!String(e.type||'').includes('교육부찬조')
-      &&String(e.memo||'').includes('교육부찬조');
-  });
-  // 소스3: 찬조내역DB type에 '교육부찬조' 포함
-  var _eduBySpon=_allSpon2.filter(function(e){
-    return e.date&&e.date.slice(0,4)===String(yr)&&monthOf(e.date)<=ym
-      &&String(e.type||'').includes('교육부찬조');
-  });
-  // 소스4: spon 필드에 '교육부찬조' 포함
-  var _eduBySponField=_allOff2.filter(function(e){
-    return e.date&&e.date.slice(0,4)===String(yr)&&monthOf(e.date)<=ym
-      &&String(e.spon||'').includes('교육부찬조');
-  });
-  var eduSponBudgetAuto=
-    _eduByType.reduce(function(s,e){return s+Number(e.amount||0);},0)
-    +_eduByMemo.reduce(function(s,e){return s+Number(e.amount||0);},0)
-    +_eduBySpon.reduce(function(s,e){return s+Number(e.amount||0);},0)
-    +_eduBySponField.filter(function(e){
-      return !String(e.type||'').includes('교육부찬조')&&!String(e.memo||'').includes('교육부찬조');
-    }).reduce(function(s,e){return s+Number(e.amount||0);},0);
-  // 수동 입력값(연도별, Firebase 동기화)이 있으면 우선 — 조회 시 동일 값 복원
-  var eduSponBudgetManual=parseN(ST.get('eduSponBudget_'+yr, 0))||0;
-  var eduSponBudget=eduSponBudgetManual||eduSponBudgetAuto;
+  // 당년예산(A): 교육부찬조 수입 1월~해당월 누계 (+ 2027년부터 전년 남은 금액). 직접 입력값이 있으면 그 값
+  var _eduB=eduSponBudgetOf(yr, ym+'-31');
+  var eduSponBudgetAuto=_eduB.auto, eduSponBudgetManual=_eduB.manual, eduSponCarry=_eduB.carry;
+  var eduSponBudget=_eduB.budget;
   var eduSponIsManual=eduSponBudgetManual>0;
   // 수입 총계용 (교육부찬조는 지출항목, 수입에 미포함)
   const eduSponInc_cu=0;
@@ -4807,7 +4817,7 @@ function renderMonthlyGeneral(ym){
               <input id="edu-bud-inp" type="text" value="${eduSponBudget?fmtN(eduSponBudget):''}"
                 data-ym="${ym}" data-yr="${yr}" data-auto="${eduSponBudgetAuto}" placeholder="직접 입력"
                 oninput="fmtAmt(this)" onchange="updateEduSponRow(true)"
-                title="${eduSponIsManual?'직접 입력한 값 (Firebase 저장됨). 자동계산값: '+fmtN(eduSponBudgetAuto):'헌금내역DB 교육부찬조 누계 자동계산. 직접 입력하면 저장됩니다.'}"
+                title="${eduSponIsManual?'직접 입력한 값 (Firebase 저장됨). 자동계산값: '+fmtN(eduSponBudgetAuto):'헌금내역DB 교육부찬조 누계 자동계산'+(eduSponCarry?' (전년 남은 금액 '+fmtN(eduSponCarry)+' 포함)':'')+'. 직접 입력하면 저장됩니다.'}"
                 style="width:100%;max-width:120px;text-align:right;border:none;border-bottom:2px dashed ${eduSponIsManual?'#f59e0b':'#cbd5e1'};background:transparent;font-size:12px;font-family:var(--fnum);color:#b45309;font-weight:700">
               <span id="edu-bud-mode" class="no-print" style="font-size:9px;font-weight:700;color:${eduSponIsManual?'#b45309':'#22c55e'};white-space:nowrap">${eduSponIsManual?'수동':'● 자동'}</span>
               <button class="no-print" id="edu-bud-reset" onclick="resetEduSponBudget()" title="자동계산값으로 되돌리기"
@@ -7085,7 +7095,14 @@ function renderSponTypeList(){
 function renderBudgetForm(){
   const el=document.getElementById('budget-form');
   if(!el) return;
-  const budget=getBudget();
+  // 예산 연도: 처음 열면 올해, 목록은 2026 ~ 내년
+  const ySel=document.getElementById('bgt-year');
+  if(ySel&&!ySel.options.length){
+    for(let y=2026;y<=CUR_YEAR+1;y++) ySel.add(new Option(y+'년',String(y)));
+    ySel.value=String(CUR_YEAR);
+  }
+  const yr=Number(ySel?ySel.value:CUR_YEAR)||CUR_YEAR;
+  const budget=getBudget(yr);
   const incTypes=getOffTypes().filter(function(t){return !['건축헌금','전도헌금','지역봉사헌금'].includes(t);});
   // MAP 기준: 특별회계 지출 부서 제외
   const outTypes=getDeptTypes().filter(function(d){return !['건축대출금상환','건축헌금사용','친교부(새신자)','사회봉사'].includes(d);});
@@ -7110,6 +7127,10 @@ function renderBudgetForm(){
   });
   html+='</div></div>';
   el.innerHTML=html;
+  const tIn=incTypes.reduce(function(s,t){return s+(parseN(budget['in_'+t])||0);},0);
+  const tOut=outTypes.filter(function(d){return d!=='교육부찬조';}).reduce(function(s,d){return s+(parseN(budget['out_'+d])||0);},0);
+  const tEl=document.getElementById('bgt-total');
+  if(tEl) tEl.textContent='수입 합계 '+fmtN(tIn)+' · 지출 합계 '+fmtN(tOut)+' (교육부찬조 제외)';
 }
 
 // 관리 항목 추가/삭제
@@ -8450,10 +8471,16 @@ window.saveBudget=function(){
   oTypes.forEach(function(d){
     if(budget['out_'+d]===undefined) budget['out_'+d]=0;
   });
+  // 고른 연도 칸만 바꾸고 다른 연도는 그대로 둔다 (2027년부터는 연도 칸, 2026년까지는 맨 위 칸)
+  const yr=Number(document.getElementById('bgt-year')?.value)||CUR_YEAR;
+  const all=Object.assign({},getBudget());
+  if(yr>=BUDGET_YEAR_FROM) all[String(yr)]=budget;
+  else Object.assign(all,budget);
   // localStorage + Firebase 저장
-  ST.set('annualBudget',budget);
-  if(window._fbSaveConfig) window._fbSaveConfig('annualBudget',budget);
-  alert('예산이 저장되었습니다.');
+  ST.set('annualBudget',all);
+  if(window._fbSaveConfig) window._fbSaveConfig('annualBudget',all);
+  renderBudgetForm();
+  alert(yr+'년 예산이 저장되었습니다.');
 };
 
 window.exportData=function(){
