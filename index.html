@@ -4570,8 +4570,12 @@ function renderMonthlyGeneral(ym){
   const SPECIAL_EXP_DEPT=['건축대출금상환','건축헌금사용','친교부(새신자)','사회봉사','교육부찬조'];
   // 일반회계 지출: getDeptTypes()에서 특별회계 제외 → 나머지 전부
   // 건축대출금상환적금, 대출금이자, 친교부, 교육부찬조 등 포함
+  // 새로 생긴 부서는 생긴 해 전 보고서에는 줄을 빼되, 그해 지출이 있으면 보임 (합계가 빠지지 않게)
+  const DEPT_FROM={'양육훈련부':2027};
   const outTypes=getDeptTypes().filter(function(d){
-    return !SPECIAL_EXP_DEPT.includes(d);
+    if(SPECIAL_EXP_DEPT.includes(d)) return false;
+    if(Number(yr)<(DEPT_FROM[d]||0)) return expenses.some(function(e){ return e.dept===d&&String(e.date||'').slice(0,4)===String(yr); });
+    return true;
   });
 
   // 유형 정규화: 수입표 목록(incTypes)에 없는 유형(찬조 세부유형 등)은 '기타'로 집계
