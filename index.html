@@ -10034,5 +10034,55 @@ setTimeout(function(){
   }
 }, 1500);
 </script>
+<script data-ux18>
+/* UX 기준 v1.8 21장 공통 움직임 (01 버튼 눌림 · 12 펼침 중간에 되돌리기)
+   - 01 : 누르는 동안 scale 0.94(폭이 화면 절반 넘는 버튼 0.98) 100ms ease-out, 놓으면 spring 200ms 로 튕기듯 1
+          CSS transition 을 덮어쓰지 않도록 Web Animations 의 scale 속성만 씀 (transform · 색 움직임과 따로 감)
+   - 12 : <details> 펼침 · 접힘을 transition 으로 → 움직이는 중에 다시 누르면 그 자리에서 되돌아감 (지원 브라우저만, 아니면 바로 열림)
+   - 동작 줄이기가 켜져 있으면 둘 다 하지 않음. 끄는 법 : 요소나 부모에 data-no-press */
+(function () {
+  if (typeof window === 'undefined' || window.__ux18) return;
+  window.__ux18 = 1;
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var OUT = 'cubic-bezier(0.22, 0.61, 0.36, 1)', SPRING = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+  var SEL = 'button, [role="button"], input[type="submit"], input[type="button"], a.btn, .btn';
+  var cur = null;
+  var ok = !!(document.documentElement.animate) && CSS.supports && CSS.supports('scale', '1');
+
+  function now(el) { var v = getComputedStyle(el).scale; return v && v !== 'none' ? parseFloat(v) || 1 : 1; }
+  function go(el, to, ms, ease) {
+    var from = now(el);
+    if (el.__uxA) el.__uxA.cancel();
+    var a = el.animate([{ scale: String(from) }, { scale: String(to) }], { duration: ms, easing: ease, fill: 'forwards' });
+    el.__uxA = a;
+    if (to === 1) a.onfinish = function () { if (el.__uxA === a) { a.cancel(); el.__uxA = null; } };
+  }
+  function release() { if (!cur) return; go(cur, 1, 200, SPRING); cur = null; }
+
+  if (ok) {
+    document.addEventListener('pointerdown', function (e) {
+      if (reduce.matches || e.button > 0 || !e.target.closest) return;
+      var el = e.target.closest(SEL);
+      if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+      if (el.closest('[data-no-press], [draggable="true"]')) return;   // 끌어 옮기는 카드는 움직임 없음
+      release();
+      cur = el;
+      go(el, el.getBoundingClientRect().width > window.innerWidth / 2 ? 0.98 : 0.94, 100, OUT);
+    }, { passive: true, capture: true });
+    ['pointerup', 'pointercancel', 'dragstart'].forEach(function (t) { document.addEventListener(t, release, { passive: true, capture: true }); });
+    document.addEventListener('pointerout', function (e) { if (cur && e.target === cur && !cur.contains(e.relatedTarget)) release(); }, { passive: true });
+    window.addEventListener('blur', release);
+  }
+
+  if (CSS.supports && CSS.supports('interpolate-size', 'allow-keywords')) {
+    var st = document.createElement('style');
+    st.setAttribute('data-ux18', '');
+    st.textContent = '@media (prefers-reduced-motion: no-preference){:root{interpolate-size:allow-keywords}'
+      + 'details::details-content{block-size:0;overflow:clip;transition:block-size 200ms cubic-bezier(0.65,0,0.35,1),content-visibility 200ms allow-discrete}'
+      + 'details[open]::details-content{block-size:auto}}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+})();
+</script>
 </body>
 </html>
