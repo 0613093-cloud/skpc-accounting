@@ -9775,13 +9775,15 @@ window.renderBankBal = function(){
   var bbDraft = (window._bbRealDraft && window._bbRealDraft.ym === cmpYm) ? window._bbRealDraft.vals : null;
   if(!bbDraft) window._bbRealDraft = null;
   var cmpTotalBal = cmpAccts.reduce(function(s,a){ return s+a.bal; }, 0);
+  // 정기 적금 합계 : 실제잔금 합계에 더해서 장부와 비교 (사용자 지시)
+  var cmpSavTotal = getBankSavings().reduce(function(s,v){ return s+(parseInt(v.amount)||0); }, 0);
   var cmpTotalReal = cmpAccts.every(function(a){ return a.realAmt !== null; })
-    ? cmpAccts.reduce(function(s,a){ return s+(parseInt(a.realAmt)||0); }, 0) : null;
+    ? cmpAccts.reduce(function(s,a){ return s+(parseInt(a.realAmt)||0); }, 0) + cmpSavTotal : null;
   var totalDiff = cmpTotalReal !== null ? cmpTotalReal - cmpTotalBal : null;
 
   var cmpRows = '<tr style="background:#fefce8">'
     + '<td style="font-weight:900;color:#92400e">실제잔금</td>'
-    + '<td></td>'
+    + '<td class="nc" style="font-weight:900;color:#92400e">' + (cmpTotalReal !== null ? fmtN(cmpTotalReal) : '') + '</td>'
     + cmpAccts.map(function(a){
         return '<td class="nc">'
           + '<input type="text" id="real-' + a.acct.id + '" value="' + escH(bbDraft && bbDraft[a.acct.id] !== undefined ? bbDraft[a.acct.id] : (a.realAmt !== null ? fmtN(a.realAmt) : '')) + '"'
@@ -9791,6 +9793,7 @@ window.renderBankBal = function(){
           + 'style="width:100%;text-align:right;border:none;border-bottom:2px solid #f59e0b;background:transparent;font-family:var(--fnum);font-size:12px;font-weight:700;color:#92400e">'
           + '</td>';
       }).join('')
+    + '<td class="nc" style="font-weight:700;color:#92400e">' + fmtN(cmpSavTotal) + '</td>'
     + '</tr>'
     + '<tr style="background:#eff6ff">'
     + '<td style="font-weight:900;color:#1d4ed8">회계보고(장부)</td>'
@@ -9798,16 +9801,18 @@ window.renderBankBal = function(){
     + cmpAccts.map(function(a){
         return '<td class="nc" style="font-weight:700;color:#1d4ed8">' + fmtN(a.bal) + '</td>';
       }).join('')
+    + '<td class="nc" style="color:var(--g3)">—</td>'
     + '</tr>'
     + '<tr style="background:#fef2f2">'
     + '<td style="font-weight:900;color:#dc2626">조정필요</td>'
-    + '<td></td>'
+    + '<td class="nc" style="font-weight:900;color:' + (totalDiff === 0 ? '#16a34a' : '#dc2626') + '">' + (totalDiff !== null ? fmtN(totalDiff) : '') + '</td>'
     + cmpAccts.map(function(a){
         var diff = a.realAmt !== null ? (parseInt(a.realAmt)||0) - a.bal : null;
         var diffColor = diff === 0 ? '#16a34a' : '#dc2626';
         return '<td class="nc" style="font-weight:700;color:' + diffColor + '">'
           + (diff !== null ? fmtN(diff) : '—') + '</td>';
       }).join('')
+    + '<td class="nc" style="color:var(--g3)">—</td>'
     + '</tr>';
 
   var matchBadge = totalDiff === 0
@@ -9836,6 +9841,7 @@ window.renderBankBal = function(){
     + BANKBAL_ACCOUNTS.map(function(a){
         return '<th class="nc">' + a.label + '<br><span style="font-size:10px;font-weight:400;color:var(--g3)">' + a.acctNo + '</span></th>';
       }).join('')
+    + '<th class="nc">정기 적금<br><span style="font-size:10px;font-weight:400;color:var(--g3)">' + getBankSavings().length + '건</span></th>'
     + '</tr></thead>'
     + '<tbody>' + cmpRows + '</tbody>'
     + '</table></div>'
@@ -10012,7 +10018,7 @@ window.saveBankBalRealAll = function(ym){
 };
 
 // ════════════════════════════════════════════════════════
-// 정기 적금 (통장잔고 화면에 목록만 보임 · 장부 잔액 계산에는 넣지 않음)
+// 정기 적금 (장부 잔액 계산에는 넣지 않고, 월별 통장잔고 비교의 실제잔금 합계에만 더함)
 // ════════════════════════════════════════════════════════
 function getBankSavings(){ var a = ST.get('bankbal_savings', []); return Array.isArray(a) ? a : []; }
 function setBankSavings(arr){
@@ -10040,7 +10046,7 @@ function renderSavingsSection(){
   var lb = 'font-size:11px;font-weight:700;color:var(--g2);margin-bottom:4px';
   return '<div class="card" style="margin-top:20px">'
     +'<div class="card-hd"><div class="card-title">🏦 정기 적금</div>'
-    +'<span style="font-size:11px;color:var(--g2)">장부 잔액 계산에는 들어가지 않습니다</span>'
+    +'<span style="font-size:11px;color:var(--g2)">위 비교표의 실제잔금 합계에 더해집니다</span>'
     +'</div>'
     +'<div style="display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr 1.4fr auto;gap:8px;align-items:end;padding:12px 16px;background:#f8faff;border-bottom:1px solid #e2e8f0">'
     +'<div><div style="'+lb+'">은행</div><input id="sv-bank" type="text" class="finp" placeholder="수협" style="height:34px"></div>'
