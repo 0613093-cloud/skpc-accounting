@@ -1301,7 +1301,7 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
           }
         });
         // 동적 키 복원: 특별회계 비고 / 일반회계 비고 / 교육부찬조 예산(연도별)
-        Object.keys(data).filter(k=>k.startsWith('specialMemo_')||k.startsWith('genMemo_')||k.startsWith('eduSponBudget_')||k.startsWith('bankbal_real_')||k==='bankbal_savings').forEach(k=>{
+        Object.keys(data).filter(k=>k.startsWith('specialMemo_')||k.startsWith('genMemo_')||k.startsWith('eduSponBudget_')||k.startsWith('bankbal_')).forEach(k=>{
           try { localStorage.setItem(k, JSON.stringify(data[k])); } catch(e){}
         });
         // [제거됨] 레거시 data.deptCustomRows 복원 → 660,000 부활 원인
@@ -1367,7 +1367,7 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
           if(_lsSetIfChanged(k, data[k])) cChanged = true;
         }
       });
-      Object.keys(data).filter(k=>k.startsWith('specialMemo_')||k.startsWith('genMemo_')||k.startsWith('eduSponBudget_')||k.startsWith('bankbal_real_')||k==='bankbal_savings').forEach(k=>{
+      Object.keys(data).filter(k=>k.startsWith('specialMemo_')||k.startsWith('genMemo_')||k.startsWith('eduSponBudget_')||k.startsWith('bankbal_')).forEach(k=>{
         if(_lsSetIfChanged(k, data[k])) cChanged = true;
       });
       // [제거됨] 레거시 data.deptCustomRows 복원 → 660,000 부활 원인
