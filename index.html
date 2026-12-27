@@ -1249,6 +1249,27 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
     appId: "1:1035277328486:web:83b462a36a480f9e4a0da7"
   };
 
+  // 예전 화면이 기기에 복사해 둔 명세표 사진(장당 약 40만 자)이 휴대폰 저장 공간을 다 채우면 Firestore 연결 자체가 멈춤
+  // → 반드시 연결 전에 비움. 서버에 있는 사진은 지우고(볼 때 서버에서 불러옴), 확인 못 했거나 못 올린 사진은 IndexedDB 로 옮김
+  async function freeSlipPhotos() {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('depSlips_'));
+    if(!keys.length) return;
+    let sent = [];
+    try {
+      const ac = new AbortController(); setTimeout(() => ac.abort(), 6000);
+      const r = await fetch(`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents:runQuery?key=${firebaseConfig.apiKey}`, {
+        method: 'POST', signal: ac.signal,
+        body: JSON.stringify({ structuredQuery: { select: { fields: [{ fieldPath: '__name__' }] }, from: [{ collectionId: 'skpc_deposit_slips' }] } })   // 사진은 받지 않고 이름만
+      });
+      if(r.ok) sent = (await r.json()).filter(x => x.document).map(x => x.document.name.split('/').pop());
+    } catch(e) { console.warn('[입금확인] 서버 사진 확인 실패 → 기기 안에서 옮기기만 함:', e.message); }
+    for(const k of keys) {
+      const left = (_depLsGet(k) || []).filter(x => x && !sent.includes(String(x.id)));
+      if(!left.length || await _depKeepSet(k.slice(9), left)) localStorage.removeItem(k);
+    }
+  }
+  try { await freeSlipPhotos(); } catch(e) { console.warn('[입금확인] 사진 정리 실패:', e.message); }
+
   let db;
   try {
     const fbApp = initializeApp(firebaseConfig);
@@ -1279,25 +1300,11 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   });
   window._fbBooks = Books;
 
-  // 예전 화면이 기기에 복사해 둔 명세표 사진(장당 약 40만 자)이 휴대폰 저장 공간을 다 채워 새 장부를 못 담던 문제
-  // → 서버에 있는 것만 기기에서 비움. 서버에 없는(못 올린) 사진은 그대로 둠
-  async function freeSlipPhotos() {
-    const keys = Object.keys(localStorage).filter(k => k.startsWith('depSlips_'));
-    await Promise.all(keys.map(async k => {
-      try {
-        const s = await getDocs(query(collection(db, 'skpc_deposit_slips'), where('date','==',k.slice(9))));
-        const ids = []; s.forEach(d => ids.push(d.id));
-        window._depDropSent(k.slice(9), ids);
-      } catch(e) { console.warn('[입금확인] 사진 정리 건너뜀:', e.message); }
-    }));
-  }
-
   // ── 초기 데이터 동기화 ──
   async function syncFromFirestore() {
     try {
       window._fbStatus && window._fbStatus('connecting');
 
-      await freeSlipPhotos();
       // 장부는 기기에 받아 둔 것을 쓰고(서버 읽기 0건), 이 기기에서 처음일 때만 전체를 받음
       const [snap, deptSnap] = await Promise.all([
         getDoc(MAIN_DOC),
@@ -7465,11 +7472,22 @@ function _depAddDays(ds,n){const d=new Date(ds+'T00:00:00Z');d.setUTCDate(d.getU
 function _depMD(ds){return ds?(+ds.slice(5,7))+'/'+(+ds.slice(8,10)):'';}
 function _depLsGet(k){try{return JSON.parse(localStorage.getItem(k)||'null');}catch(e){return null;}}
 function _depLsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-// 서버에 있는 명세표는 기기에 남기지 않음 (사진이 커서 휴대폰 저장 공간을 다 채움). 못 올린 것만 남김
-function _depDropSent(date,ids){
-  const k='depSlips_'+date, sent=ids.map(String), left=(_depLsGet(k)||[]).filter(function(x){return x&&!sent.includes(String(x.id));});
-  if(left.length) _depLsSet(k,left); else try{localStorage.removeItem(k);}catch(e){}
+// 서버에 못 올린 명세표만 IndexedDB 에 임시 보관 (사진이 커서 localStorage 에 두면 휴대폰 저장 공간이 꽉 참)
+function _depKeep(mode,fn){
+  return new Promise(function(res,rej){
+    const t=setTimeout(function(){rej(new Error('IndexedDB 응답 없음'));},4000), q=indexedDB.open('skpcSlips',1);
+    q.onupgradeneeded=function(){q.result.createObjectStore('s');};
+    q.onerror=function(){clearTimeout(t);rej(q.error);};
+    q.onsuccess=function(){
+      const db=q.result, tx=db.transaction('s',mode), r=fn(tx.objectStore('s'));
+      tx.oncomplete=function(){clearTimeout(t);db.close();res(r.result);};
+      tx.onerror=tx.onabort=function(){clearTimeout(t);db.close();rej(tx.error);};
+    };
+  });
 }
+async function _depKeepGet(date){try{return (await _depKeep('readonly',function(s){return s.get(date);}))||[];}catch(e){console.warn('[입금확인] 임시 보관 읽기 실패',e);return [];}}
+async function _depKeepSet(date,a){try{await _depKeep('readwrite',function(s){return a.length?s.put(a,date):s.delete(date);});return true;}catch(e){console.warn('[입금확인] 임시 보관 실패',e);return false;}}
+async function _depKeepDrop(date,ids){const a=await _depKeepGet(date), left=a.filter(function(x){return !ids.includes(x.id);});if(left.length!==a.length) await _depKeepSet(date,left);}
 function _depWarn(e){
   console.error('[입금확인] 서버 오류',e);
   const msg=(e&&e.message)||'';
@@ -7490,16 +7508,16 @@ window.depTarget=function(date){
 // ── 데이터 계층 (서버 우선, 실패 시 이 기기 임시 저장) ──
 const DEP={
   slips:async function(date){
-    if(window._fbDep){try{const a=await window._fbDep.listSlips(date);_depDropSent(date,a.map(function(x){return x.id;}));return a;}catch(e){console.warn('[입금확인] 조회 실패',e);}}
-    return _depLsGet('depSlips_'+date)||[];
+    if(window._fbDep){try{const a=await window._fbDep.listSlips(date);await _depKeepDrop(date,a.map(function(x){return x.id;}));return a;}catch(e){console.warn('[입금확인] 조회 실패',e);}}
+    const keep=await _depKeepGet(date);return keep.length?keep:(_depLsGet('depSlips_'+date)||[]);
   },
   saveSlip:async function(o){
-    const k='depSlips_'+o.date;const a=(_depLsGet(k)||[]).filter(function(x){return x.id!==o.id;});a.push(o);_depLsSet(k,a);
-    if(window._fbDep){try{await window._fbDep.saveSlip(o);_depDropSent(o.date,[o.id]);return true;}catch(e){_depWarn(e);return false;}}
+    const a=(await _depKeepGet(o.date)).filter(function(x){return x.id!==o.id;});a.push(o);await _depKeepSet(o.date,a);
+    if(window._fbDep){try{await window._fbDep.saveSlip(o);await _depKeepDrop(o.date,[o.id]);return true;}catch(e){_depWarn(e);return false;}}
     return false;
   },
   delSlip:async function(o){
-    const k='depSlips_'+o.date;_depLsSet(k,(_depLsGet(k)||[]).filter(function(x){return x.id!==o.id;}));
+    await _depKeepDrop(o.date,[o.id]);
     if(window._fbDep){try{await window._fbDep.delSlip(o.id);}catch(e){_depWarn(e);}}
   },
   day:async function(date){
