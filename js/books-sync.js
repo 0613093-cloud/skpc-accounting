@@ -17,7 +17,7 @@
 //  - 처음 한 번(이 기기에 기준점이 없을 때)만 전체를 읽음
 // ════════════════════════════════════════════════════════════
 import {
-  collection, doc, getDocs, onSnapshot, query, where,
+  collection, doc, getDocsFromServer, onSnapshot, query, where,
   writeBatch, serverTimestamp, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
@@ -26,7 +26,7 @@ export const BOOK_COLS = {
   expenseBook: 'skpc_expenses',
   sponsorBook: 'skpc_sponsors'
 };
-const FORMAT = '1';                         // 기준점 형식 — 바꾸면 모든 기기가 한 번 전체를 다시 받음
+const FORMAT = '2';                         // 기준점 형식 — 바꾸면 모든 기기가 한 번 전체를 다시 받음 (2: 2026-12-27 휴대폰에 빠진 당일 자료 채우기)
 const FORMAT_KEY = '_bkFormat';
 const tsKey = k => '_bkTs_' + k;            // 마지막으로 받은 변경의 서버 시각(ms)
 const dirtyKey = k => '_bkDirty_' + k;      // 서버 저장에 실패해 다시 보내야 할 건 {id:'set'|'del'}
@@ -105,7 +105,7 @@ export function createBooks(db, opts){
 
   // 처음 한 번 전체 받기
   async function fullLoad(key){
-    const snap = await getDocs(collection(db, BOOK_COLS[key]));
+    const snap = await getDocsFromServer(collection(db, BOOK_COLS[key]));   // 인터넷이 끊겼을 때 빈 장부로 덮지 않게 서버 응답만
     const items = []; let maxTs = 0; const c = {};
     snap.forEach(d => {
       const data = d.data(); const t = tsOf(data); if(t > maxTs) maxTs = t;
@@ -115,11 +115,12 @@ export function createBooks(db, opts){
       items.push(item); c[String(item.id)] = JSON.stringify(item);
     });
     sortBook(key, items);
-    lsSet(key, items);
+    const saved = lsSet(key, items);
     cache[key] = c;
     since[key] = maxTs;
-    localStorage.setItem(tsKey(key), String(maxTs));
+    if(saved) localStorage.setItem(tsKey(key), String(maxTs));   // 기기에 못 담았으면 다음에 다시 받게
     console.log('[장부] ' + key + ' 전체 받기 ' + snap.size + '건 (처음 한 번)');
+    return saved;
   }
 
   // 기기에 받아 둔 것을 기준점으로 (서버 읽기 0건)
@@ -140,9 +141,10 @@ export function createBooks(db, opts){
   /** 장부 준비. 기준점이 있으면 서버를 읽지 않음. @returns 서버에서 전체를 받은 장부 이름 목록 */
   async function init(force){
     const fresh = force || localStorage.getItem(FORMAT_KEY) !== FORMAT;
-    const need = Object.keys(BOOK_COLS).filter(k => fresh || !loadLocal(k));
-    await Promise.all(need.map(fullLoad));
-    localStorage.setItem(FORMAT_KEY, FORMAT);
+    // 받아 둔 것을 먼저 올려 두면 전체 받기가 실패해도 그대로 쓸 수 있음. 아직 못 보낸 건이 있는 장부는 덮지 않음
+    const need = Object.keys(BOOK_COLS).filter(k => { const had = loadLocal(k); return !had || (fresh && (force || !Object.keys(getDirty(k)).length)); });
+    const saved = await Promise.all(need.map(fullLoad));
+    if(saved.every(Boolean)) localStorage.setItem(FORMAT_KEY, FORMAT);
     return need;
   }
 
@@ -195,11 +197,9 @@ export function createBooks(db, opts){
       } else { pos.set(id, arr.length); arr.push(item); }
       changed = true;
     });
-    if(maxTs > 0) localStorage.setItem(tsKey(key), String(maxTs));
-    if(!changed) return;
-    arr = sortBook(key, arr.filter(Boolean));
-    lsSet(key, arr);
-    onChange(key);
+    const saved = !changed || lsSet(key, sortBook(key, arr.filter(Boolean)));
+    if(saved && maxTs > 0) localStorage.setItem(tsKey(key), String(maxTs));   // 기기에 못 담았으면 기준 시각을 옮기지 않음 (다음 접속 때 다시 받음)
+    if(changed) onChange(key);
   }
 
   function ensureIds(arr){

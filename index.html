@@ -106,6 +106,9 @@ label,p,h1,h2,h3,h4,h5,h6,td,th{text-align:inherit}
   transition:border .15s,box-shadow .15s;width:100%;text-align:left}
 .finp.num-in{font-family:var(--fnum)!important;text-align:right}
 .fsel{text-align:left}
+/* 아이폰 날짜 칸은 기본 모양의 최소 폭 때문에 옆으로 넘침 */
+input[type="date"].finp{min-width:0;max-width:100%;-webkit-appearance:none;appearance:none}
+.finp::-webkit-date-and-time-value{text-align:left}
 .finp:focus,.fsel:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(74,144,196,.15)}
 .finp[readonly]{background:var(--g6);color:var(--g2);border-color:var(--g5)}
 .finp.yellow-in{background:#fffde7;border-color:#f9ca24;font-family:var(--fnum)!important;font-weight:700;color:#7c6a00;text-align:right}
@@ -1233,7 +1236,7 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   import {
     getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
     doc, setDoc, getDoc, onSnapshot,
-    collection, getDocs, deleteDoc, query, where
+    collection, getDocs, deleteDoc, query, where, disableNetwork, enableNetwork
   } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   import { createBooks } from "./js/books-sync.js";
 
@@ -1276,11 +1279,25 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   });
   window._fbBooks = Books;
 
+  // 예전 화면이 기기에 복사해 둔 명세표 사진(장당 약 40만 자)이 휴대폰 저장 공간을 다 채워 새 장부를 못 담던 문제
+  // → 서버에 있는 것만 기기에서 비움. 서버에 없는(못 올린) 사진은 그대로 둠
+  async function freeSlipPhotos() {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('depSlips_'));
+    await Promise.all(keys.map(async k => {
+      try {
+        const s = await getDocs(query(collection(db, 'skpc_deposit_slips'), where('date','==',k.slice(9))));
+        const ids = []; s.forEach(d => ids.push(d.id));
+        window._depDropSent(k.slice(9), ids);
+      } catch(e) { console.warn('[입금확인] 사진 정리 건너뜀:', e.message); }
+    }));
+  }
+
   // ── 초기 데이터 동기화 ──
   async function syncFromFirestore() {
     try {
       window._fbStatus && window._fbStatus('connecting');
 
+      await freeSlipPhotos();
       // 장부는 기기에 받아 둔 것을 쓰고(서버 읽기 0건), 이 기기에서 처음일 때만 전체를 받음
       const [snap, deptSnap] = await Promise.all([
         getDoc(MAIN_DOC),
@@ -1459,6 +1476,16 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
 
   // 실행
   syncFromFirestore().then(() => { setupListeners(); Books.retryDirty(); });
+
+  // 휴대폰은 다른 앱을 쓰는 동안 연결이 조용히 끊김 → 30초 넘게 가려졌다 돌아오면 다시 이어 바뀐 것을 바로 받음
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', async () => {
+    if(document.hidden){ hiddenAt = Date.now(); return; }
+    if(!window._fbReady || !hiddenAt || Date.now() - hiddenAt < 30000) return;
+    hiddenAt = 0;
+    try{ await disableNetwork(db); }catch(e){}
+    try{ await enableNetwork(db); }catch(e){ console.warn('[Firebase] 다시 연결 실패:', e.message); }
+  });
 </script>
 <!-- SheetJS for Excel export/import -->
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -2908,19 +2935,26 @@ window._fbStatus = function(status){
   }
 };
 
+// 이미 조회해 둔 결과를 새 자료로 다시 그림 (고른 날짜·조건은 그대로). 다시 그렸으면 true
+function _redrawShown(tab){
+  if(tab==='deposit'){ if(window._depDay&&!window._depEdit) depRender(); return true; }
+  const m={receipt:['rec-result','renderReceipt'],query:['qry-result','doQuerySearch'],weekly:['wky-result','doWeeklySearch']}[tab];
+  if(!m||!document.getElementById(m[0])?.classList.contains('show')) return false;
+  window[m[1]](); return true;
+}
 // 실시간 데이터 갱신 시 현재 탭 refresh
 window._fbLiveRefresh = function(key){
   if(key==='expenseBook'||key==='config'){ try{ window.updateTodayBadge&&updateTodayBadge(); }catch(e){} }
   const activeTab = document.querySelector('.nav-item.active')?.dataset?.tab;
   if(!activeTab) return;
   const refreshMap = {
-    'accountBook':  ['offering','query','weekly','receipt','monthly','bankbal','finsearch','online-off','member','family'],
-    'expenseBook':  ['expense','monthly','deptreport','receipt','transfer','bankbal','mhome'],
+    'accountBook':  ['offering','query','weekly','receipt','monthly','bankbal','finsearch','online-off','member','family','deposit','mhome'],
+    'expenseBook':  ['expense','monthly','deptreport','receipt','transfer','bankbal','deposit','mhome'],
     'sponsorBook':  ['sponsor'],
     'config':       ['manage','monthly','family','bankbal','mhome']
   };
   const tabs = refreshMap[key] || [];
-  if(tabs.includes(activeTab)){
+  if(tabs.includes(activeTab)&&!_redrawShown(activeTab)){
     // 현재 탭 재활성화
     const tabEl = document.querySelector(`.nav-item[data-tab="${activeTab}"]`);
     if(tabEl){
@@ -7431,6 +7465,11 @@ function _depAddDays(ds,n){const d=new Date(ds+'T00:00:00Z');d.setUTCDate(d.getU
 function _depMD(ds){return ds?(+ds.slice(5,7))+'/'+(+ds.slice(8,10)):'';}
 function _depLsGet(k){try{return JSON.parse(localStorage.getItem(k)||'null');}catch(e){return null;}}
 function _depLsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+// 서버에 있는 명세표는 기기에 남기지 않음 (사진이 커서 휴대폰 저장 공간을 다 채움). 못 올린 것만 남김
+function _depDropSent(date,ids){
+  const k='depSlips_'+date, sent=ids.map(String), left=(_depLsGet(k)||[]).filter(function(x){return x&&!sent.includes(String(x.id));});
+  if(left.length) _depLsSet(k,left); else try{localStorage.removeItem(k);}catch(e){}
+}
 function _depWarn(e){
   console.error('[입금확인] 서버 오류',e);
   const msg=(e&&e.message)||'';
@@ -7451,12 +7490,12 @@ window.depTarget=function(date){
 // ── 데이터 계층 (서버 우선, 실패 시 이 기기 임시 저장) ──
 const DEP={
   slips:async function(date){
-    if(window._fbDep){try{const a=await window._fbDep.listSlips(date);_depLsSet('depSlips_'+date,a);return a;}catch(e){console.warn('[입금확인] 조회 실패',e);}}
+    if(window._fbDep){try{const a=await window._fbDep.listSlips(date);_depDropSent(date,a.map(function(x){return x.id;}));return a;}catch(e){console.warn('[입금확인] 조회 실패',e);}}
     return _depLsGet('depSlips_'+date)||[];
   },
   saveSlip:async function(o){
     const k='depSlips_'+o.date;const a=(_depLsGet(k)||[]).filter(function(x){return x.id!==o.id;});a.push(o);_depLsSet(k,a);
-    if(window._fbDep){try{await window._fbDep.saveSlip(o);return true;}catch(e){_depWarn(e);return false;}}
+    if(window._fbDep){try{await window._fbDep.saveSlip(o);_depDropSent(o.date,[o.id]);return true;}catch(e){_depWarn(e);return false;}}
     return false;
   },
   delSlip:async function(o){
@@ -10148,7 +10187,7 @@ function _runInit(){
 window._appInit = function(){
   if(window._appInitDone){
     var at=document.querySelector('.nav-item.active');
-    if(at && at.dataset && at.dataset.tab) try{ onTabActivate(at.dataset.tab); }catch(e){}
+    if(at && at.dataset && at.dataset.tab) try{ if(!_redrawShown(at.dataset.tab)) onTabActivate(at.dataset.tab); }catch(e){}
     return;
   }
   window._appInitDone=true;
