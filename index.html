@@ -4555,9 +4555,20 @@ window.printMonthlyAll=function(){
 
 // ── 이월금 가져오기 ──────────────────────────────────────────
 function getCarryover(){return ST.get('carryover',{});}
+// 이월금 자동 넘김: 그해 1월 시작 잔액을 넣지 않았으면(0) 전년 12월 말 잔액을 쓴다. 장부를 시작한 2026년은 넣은 값 그대로.
+const CARRY_AUTO_FROM=2026;
 function getCarryoverForYear(yr){
   const co=getCarryover();
-  return parseN(co['year_'+yr]||'0');
+  const set=parseN(co['year_'+yr]||'0');
+  if(set||Number(yr)<=CARRY_AUTO_FROM) return set;
+  return generalYearEnd(Number(yr)-1);
+}
+// 일반회계 그해 12월 말 잔액 (월간보고 이월금과 같은 기준: 특별헌금·특별지출 제외)
+function generalYearEnd(yr){
+  const Y=String(yr), amt=function(s,e){return s+Number(e.amount||0);};
+  const inc=getOfferings().filter(function(e){return e.date&&e.date.slice(0,4)===Y&&!['건축헌금','전도헌금','지역봉사헌금'].includes(e.type);}).reduce(amt,0);
+  const exp=getExpenses().filter(function(e){return e.date&&e.date.slice(0,4)===Y&&!['건축대출금상환','건축헌금사용','친교부(새신자)','사회봉사'].includes(e.dept);}).reduce(amt,0);
+  return getCarryoverForYear(yr)+inc-exp;
 }
 // 월별 직접 입력 이월금 우선, 없으면 연도 기반 계산
 function getCarryoverForMonth(yr,mo){
@@ -4927,12 +4938,11 @@ function getSpecialCarryBase(rptType,yr,mo,allOff,allExp){
   if(co[moKey]!==undefined&&co[moKey]!==''&&co[moKey]!==null) return parseN(co[moKey]);
   // 2. 없으면 자동 계산: 전년도이월금 + 전월까지 수입누계 - 전월까지 지출누계
   // 당해년 이월금 미설정시 → 전년도 이월금(prevYrBal) 기준으로 계산
-  const setYearBase=parseN(co[rptType+'_'+yr]||'0');
+  // 전년도이월금은 「전년 칸」(rptType_전년) 하나만 본다. 비어 있으면(0) 전년 12월 말 잔액을 자동으로 넘김 (2027년부터)
+  // (예전에는 당해 칸이 있으면 그 값을 먼저 썼는데, 다음 해 보고서에서 넣은 전년도이월금이 전년 보고서를 바꾸게 되어 뺌)
   const prevYearBase=parseN(co[rptType+'_'+(yr-1)]||'0');
-  // 당해년 이월금이 명시적으로 설정된 경우만 사용, 아니면 전년도이월금
-  const yearBase = (co[rptType+'_'+yr]!==undefined && co[rptType+'_'+yr]!=='' && setYearBase!==0)
-    ? setYearBase
-    : prevYearBase;
+  const yearBase = prevYearBase ? prevYearBase
+    : (yr>CARRY_AUTO_FROM ? specialYearEnd(rptType,yr-1,allOff,allExp) : 0);
   if(mo===1) return yearBase; // 1월이면 전년도이월금 그대로
   // 전월까지(1월~mo-1월) 누계
   const prevYm=yr+'-'+String(mo-1).padStart(2,'0');
@@ -4945,6 +4955,14 @@ function getSpecialCarryBase(rptType,yr,mo,allOff,allExp){
   return yearBase
     +prevOff.reduce(function(s,e){return s+Number(e.amount||0);},0)
     -prevExp.reduce(function(s,e){return s+Number(e.amount||0);},0);
+}
+
+// 특별회계 그해 12월 말 잔액 (12월 보고서의 잔액과 같은 계산)
+function specialYearEnd(rptType,yr,allOff,allExp){
+  const ym=yr+'-12', amt=function(s,e){return s+Number(e.amount||0);};
+  return getSpecialCarryBase(rptType,yr,12,allOff,allExp)
+    +allOff.filter(function(e){return monthOf(e.date)===ym;}).reduce(amt,0)
+    -allExp.filter(function(e){return monthOf(e.date)===ym;}).reduce(amt,0);
 }
 
 function buildSpecialSection(conf,rptType,ym,sectionNo){
@@ -5047,7 +5065,7 @@ function buildSpecialSection(conf,rptType,ym,sectionNo){
       +'<div id="carry-override-'+rptType+'" class="no-print" style="display:none;margin-top:4px">'+ni(moCarryKey,'ni-cur-'+rptType,mo+'월 이월금 직접입력')+'</div>'
     +'</td>'
     +'<td style="'+tdL+'color:#374151;background:#f9fafb;height:42px">전년도이월금</td>'
-    +'<td style="'+tdR+'font-weight:700;color:#334155;height:42px">'+ni(prevYrKey,'ni-prev-'+rptType,'전년도이월금 입력')+'</td>'
+    +'<td style="'+tdR+'font-weight:700;color:#334155;height:42px">'+ni(prevYrKey,'ni-prev-'+rptType,(!prevYrBal&&yr>CARRY_AUTO_FROM)?'자동 '+fmtN(specialYearEnd(rptType,yr-1,allOff,allExp)):'전년도이월금 입력')+'</td>'
     +'</tr>'
     // N월 수입 / 수입누계
     +'<tr>'
@@ -5215,7 +5233,7 @@ function renderCarryoverForm(){
   }
 
   let html='<div style="background:#e8f4fd;padding:10px 14px;border-radius:7px;font-size:11px;color:#1a6fa0;margin-bottom:14px;border-left:3px solid #2980b9">'
-    +'연도 이월금: 해당 연도 1월 시작 잔액. 월별 이월금을 직접 입력하면 해당 월 보고서에 우선 반영됩니다.</div>';
+    +'연도 이월금: 해당 연도 1월 시작 잔액. 비워 두면 전년 12월 말 잔액이 자동으로 넘어옵니다('+(CARRY_AUTO_FROM+1)+'년부터). 월별 이월금을 직접 입력하면 해당 월 보고서에 우선 반영됩니다.</div>';
 
   // 일반회계 연도
   html+='<div style="font-size:13px;font-weight:700;color:var(--navy);margin-bottom:10px">📋 일반회계 이월금</div>';
@@ -5255,7 +5273,7 @@ function renderCarryoverForm(){
     years.forEach(function(y){
       html+='<div style="display:flex;align-items:center;gap:5px;padding:6px 10px;border:1px solid #dde;border-radius:6px;background:#fff">'
         +'<label style="font-size:11px;font-weight:700;color:#475569">'+y+'년</label>'
-        +ni('co-'+key+'-'+y,co[key+'_'+y])
+        +ni('co-'+key+'-'+y,co[key+'_'+(y-1)])
         +'<span style="font-size:10px;color:#888">원</span></div>';
     });
     html+='</div>';
@@ -5268,7 +5286,7 @@ function renderCarryoverForm(){
     years.forEach(function(y){
       html+='<tr><td style="padding:5px 8px;border:1px solid #dde;font-weight:700">'+y+'년</td>';
       MONTHS.forEach(function(m){
-        const k='special_'+key+'_month_'+y+'_'+m;
+        const k=key+'_month_'+y+'_'+m;
         html+='<td style="padding:3px 4px;border:1px solid #dde">'+ni('co-'+k,co[k])+'</td>';
       });
       html+='</tr>';
@@ -5305,14 +5323,14 @@ window.saveCarryover=function(){
   SPECIAL_KEYS.forEach(function(key){
     years.forEach(function(y){
       const el=document.getElementById('co-'+key+'-'+y);
-      if(el) co[key+'_'+y]=parseN(el.value.replace(/,/g,''));
+      if(el) co[key+'_'+(y-1)]=parseN(el.value.replace(/,/g,'')); // 그해 1월 시작 잔액 = 보고서의 전년도이월금(전년 칸)
     });
   });
   // 특별회계 월별 이월금
   SPECIAL_KEYS.forEach(function(key){
     years.forEach(function(y){
       MONTHS.forEach(function(m){
-        const mkey='special_'+key+'_month_'+y+'_'+m;
+        const mkey=key+'_month_'+y+'_'+m;
         const el=document.getElementById('co-'+mkey);
         if(el){
           const v=parseN(el.value.replace(/,/g,''));
@@ -9721,7 +9739,11 @@ function calcMonthly(yr, acct, offs, exps){
     welfare: 'special_local'
   };
   var mgmtPrefix = MGMT_KEY_MAP[acct.id] || acct.id;
-  var mgmtCarry = parseN(co[mgmtPrefix + '_' + (yr-1)] || '0');
+  // 일반은 그해 칸(year_그해), 특별은 전년 칸 — 이월금 설정 화면의 「그해 1월 시작 잔액」과 같은 칸
+  var mgmtCarry = parseN(co[acct.id === 'general' ? 'year_' + yr : mgmtPrefix + '_' + (yr-1)] || '0');
+  // 둘 다 없으면 전년 12월 잔액을 자동으로 넘김 (2027년부터)
+  if(!mgmtCarry && (directCarry === null || directCarry === '') && yr > CARRY_AUTO_FROM)
+    mgmtCarry = calcMonthly(yr-1, acct, offs, exps).rows[11].bal;
   // 직접 입력값 우선, 없으면 관리설정 전년도이월금 자동 사용
   var carry = (directCarry !== null && directCarry !== '') ? parseN(directCarry) : mgmtCarry;
   var cumInc = 0, cumExp = 0;
