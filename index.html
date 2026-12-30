@@ -4998,8 +4998,8 @@ function buildSpecialSection(conf,rptType,ym,sectionNo){
 
   const prevYrBal=parseN(co[prevYrKey]||'0');
 
-  function ni(coKey,id,ph){
-    const v=co[coKey]!==undefined?parseN(co[coKey]):0;
+  function ni(coKey,id,ph,autoV){
+    const v=(co[coKey]!==undefined?parseN(co[coKey]):0)||autoV||0; // 안 넣었으면 자동으로 넘어온 금액을 그대로 보여 줌
     return '<input id="'+id+'" type="text" value="'+(v?fmtN(v):'')+'" placeholder="'+ph+'"'
       +' oninput="fmtAmt(this)"'
       +' onchange="saveSpecialCarry(&quot;'+coKey+'&quot;,this.value)"'
@@ -5065,7 +5065,7 @@ function buildSpecialSection(conf,rptType,ym,sectionNo){
       +'<div id="carry-override-'+rptType+'" class="no-print" style="display:none;margin-top:4px">'+ni(moCarryKey,'ni-cur-'+rptType,mo+'월 이월금 직접입력')+'</div>'
     +'</td>'
     +'<td style="'+tdL+'color:#374151;background:#f9fafb;height:42px">전년도이월금</td>'
-    +'<td style="'+tdR+'font-weight:700;color:#334155;height:42px">'+ni(prevYrKey,'ni-prev-'+rptType,(!prevYrBal&&yr>CARRY_AUTO_FROM)?'자동 '+fmtN(specialYearEnd(rptType,yr-1,allOff,allExp)):'전년도이월금 입력')+'</td>'
+    +'<td style="'+tdR+'font-weight:700;color:#334155;height:42px">'+ni(prevYrKey,'ni-prev-'+rptType,'전년도이월금 입력',(!prevYrBal&&yr>CARRY_AUTO_FROM)?specialYearEnd(rptType,yr-1,allOff,allExp):0)+'</td>'
     +'</tr>'
     // N월 수입 / 수입누계
     +'<tr>'
