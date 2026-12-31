@@ -137,7 +137,8 @@ button{-webkit-tap-highlight-color:transparent}
     const from=document.getElementById('from-date');
     const to=document.getElementById('to-date');
     if(from) from.value=y+'-01-01';
-    if(to) to.value=now.toISOString().slice(0,10);
+    // 한국 날짜로 넣는다 (toISOString 은 오전 9시 전에 어제 날짜가 되어, 1/1 아침에 종료일이 작년으로 잡힘)
+    if(to) to.value=y+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
   })();
 
   // 기간 하나의 교육부찬조 수입·배분·지급을 계산 (화면과 전년 이월 계산이 같이 씀)

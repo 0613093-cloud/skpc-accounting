@@ -4305,6 +4305,12 @@ function sponEduCore(fromDate, toDate){
   offerByType.forEach(function(e){ classify(e, String(e.type||''), 'amount'); });
   offerByMemo.forEach(function(e){ classify(e, String(e.memo||''), 'amount'); });
   sponsorEdu.forEach(function(e){ classify(e, String(e.type||''), 'amount'); });
+  // 방법4: 헌금내역의 찬조 칸(spon)에만 '교육부찬조*' 가 있는 것 (연결 페이지·월간보고 합계와 같게)
+  allOfferings.filter(function(e){
+    return String(e.spon||'').includes('교육부찬조')
+      && !String(e.type||'').includes('교육부찬조')
+      && !String(e.memo||'').includes('교육부찬조');
+  }).forEach(function(e){ classify(e, String(e.spon||''), 'amount'); });
 
   // ── 미지정 → 4등분 배분 ──────────────────────────────────
   const undTot=undesig.reduce(function(s,e){return s+e.amount;},0);
