@@ -9705,7 +9705,8 @@ function initBankBalTab(){
   var sel = document.getElementById('bankbal-year');
   if(!sel || sel.options.length > 0) return;
   var yr = new Date().getFullYear();
-  for(var y = yr; y >= yr - 4; y--){
+  // 내년까지 고를 수 있게 한다 (연말에 새해 이월금·잔고를 미리 보려고)
+  for(var y = yr + 1; y >= yr - 4; y--){
     var o = document.createElement('option');
     o.value = y; o.textContent = y + '년';
     if(y === yr) o.selected = true;
