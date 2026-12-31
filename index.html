@@ -4362,7 +4362,13 @@ function eduSponCarryIn(yr){
   const spent=getExpenses().filter(function(e){
     return e.dept==='교육부찬조'&&e.date&&e.date.slice(0,4)===String(py)&&e.date<=cut;
   }).reduce(function(s,e){ return s+Number(e.amount||0); },0);
-  return eduSponBudgetOf(py, cut).budget-spent;
+  // 마감일 뒤 ~ 그해 말일에 적힌 교육부찬조 수입·지출도 잔금에 넣는다 (어느 해에도 안 잡혀 사라지지 않게)
+  const end=py+'-12-31';
+  const lateInc=cut<end ? eduSponIncome(py, end)-eduSponIncome(py, cut) : 0;
+  const lateExp=getExpenses().filter(function(e){
+    return e.dept==='교육부찬조'&&e.date&&e.date>cut&&e.date<=end;
+  }).reduce(function(s,e){ return s+Number(e.amount||0); },0);
+  return eduSponBudgetOf(py, cut).budget-spent+lateInc-lateExp;
 }
 function eduSponBudgetOf(yr, toDate){
   const manual=parseN(ST.get('eduSponBudget_'+yr, 0))||0;
