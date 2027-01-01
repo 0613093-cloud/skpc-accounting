@@ -6617,6 +6617,12 @@ function _fmRange(){
   if(!from) from=CUR_YEAR+'-01-01';if(!to) to=TODAY;
   return {from:from,to:to,year:y};
 }
+// 전년도 기간: 조회 기간이 한 해 안이면 그 전 해 전체, 여러 해에 걸치면 1년 전 같은 기간
+function _fmPrevRange(r){
+  const fy=r.from.slice(0,4),ty=r.to.slice(0,4);
+  if(fy===ty){const p=String(Number(fy)-1);return {from:p+'-01-01',to:p+'-12-31',label:'전년도('+p+')'};}
+  return {from:(Number(fy)-1)+r.from.slice(4),to:(Number(ty)-1)+r.to.slice(4),label:'전년 같은 기간'};
+}
 function _fmCompute(){
   const r=_fmRange();
   syncOffTypeSel('fm-type',yearsOfRange(r.from,r.to));
@@ -6637,7 +6643,14 @@ function _fmCompute(){
     g.byMember[n]=(g.byMember[n]||0)+Number(e.amount||0);
     const raw=(e.name||'').trim(); if(raw!==n) g.raws.add(raw);
   });
-  let list=Object.values(groups).map(function(g){g.raws=[...g.raws];return g;});
+  // 전년도 합계 (같은 가족·같은 헌금명 조건)
+  const pr=_fmPrevRange(r); const prevSum={};
+  getOfferings().forEach(function(e){
+    if(!(e.date>=pr.from&&e.date<=pr.to)) return; if(type&&e.type!==type) return;
+    const n=normDonorName(e.name);if(!n) return; const f=map[n]; const key=f?'F:'+f.id:'S:'+n;
+    prevSum[key]=(prevSum[key]||0)+Number(e.amount||0);
+  });
+  let list=Object.values(groups).map(function(g){g.raws=[...g.raws];g.prev=prevSum[g.key]||0;return g;});
   const excl=[]; list=list.filter(function(g){
     const ex=g.isFamily?(isExcludedName(g.name)||g.members.every(isExcludedName)):isExcludedName(g.name);
     if(ex) excl.push(g); return !ex;
@@ -6646,7 +6659,7 @@ function _fmCompute(){
   if(q){ list=list.filter(function(g){return g.name.includes(q)||g.members.some(function(m){return m.includes(q);});}); }
   list.sort(function(a,b){return b.total-a.total||a.name.localeCompare(b.name,'ko');});
   excl.sort(function(a,b){return b.total-a.total;});
-  return {range:r,type:type,list:list,excluded:excl,grand:list.reduce(function(s,g){return s+g.total;},0),allTypes:[...new Set(books.map(function(e){return e.type;}))]};
+  return {range:r,prevRange:pr,type:type,list:list,excluded:excl,grand:list.reduce(function(s,g){return s+g.total;},0),allTypes:[...new Set(books.map(function(e){return e.type;}))]};
 }
 function _fmFamilyOptions(exceptId){
   return getFamilies().filter(function(f){return f.id!==exceptId;}).sort(function(a,b){return a.name.localeCompare(b.name,'ko');}).map(function(f){return '<option value="'+escH(f.id)+'">'+escH(f.name)+' ('+(f.members||[]).length+')</option>';}).join('');
@@ -6750,7 +6763,7 @@ function _fmTable(list,d,opts){
     +(muted?'':'<th class="no-print" style="width:30px"><input type="checkbox" title="전체 선택" onchange="fmSelAll(this.checked)"'+(list.length&&list.every(function(g){return _fmRowSel[g.key];})?' checked':'')+'></th>')
     +'<th style="width:42px">순위</th><th style="min-width:150px">가족 / 성도</th><th style="min-width:220px">구성원 <small style="font-weight:500;color:var(--g3)">(★대표 · 이름 클릭=상세)</small></th>'
     +cols.map(function(c){return '<th class="nc">'+(c==='__rest'?'기타 '+cc.rest.length+'종':escH(c))+'</th>';}).join('')
-    +'<th class="nc">합계</th><th class="nc">비중</th><th class="no-print" style="width:'+(muted?'60':'110')+'px"></th></tr></thead>';
+    +'<th class="nc">합계</th><th class="nc">비중</th><th class="nc" title="'+d.prevRange.from+' ~ '+d.prevRange.to+'">'+escH(d.prevRange.label)+'</th><th class="no-print" style="width:'+(muted?'60':'110')+'px"></th></tr></thead>';
   const body='<tbody>'+list.map(function(g,i){
     const sel=!!_fmRowSel[g.key];
     return '<tr class="'+(sel?'row-sel':'')+(_fmEditing[g.key]?' row-edit':'')+'" data-q="'+escH((g.name+' '+g.members.join(' ')).toLowerCase())+'">'
@@ -6762,6 +6775,7 @@ function _fmTable(list,d,opts){
       +cols.map(function(c){return '<td class="nc">'+_fmRowCell(g,c,cc.rest||[])+'</td>';}).join('')
       +'<td class="nc" style="font-weight:800;color:var(--navy);font-size:13px">'+fmtN(g.total)+'</td>'
       +'<td class="nc" style="color:var(--g2)">'+(muted?'':(d.grand?(g.total/d.grand*100).toFixed(1):0)+'%')+'</td>'
+      +'<td class="nc" style="color:var(--g2)">'+(g.prev?fmtN(g.prev):'<span style="color:var(--g4)">—</span>')+'</td>'
       +'<td class="no-print"><div class="fm-acts">'
         +(muted
           ? '<button class="fm-ico" onclick="fmToggleExclude(\''+_q(g.isFamily?g.name:g.main)+'\',false)" title="제외 해제(복원)">↩</button>'
@@ -6770,9 +6784,9 @@ function _fmTable(list,d,opts){
       +'</div></td></tr>';
   }).join('')+'</tbody>';
   const foot='<tfoot><tr>'+(muted?'':'<td class="no-print"></td>')+'<td colspan="3" style="text-align:center">합계 ('+list.length+'가구)</td>'
-    +cols.map(function(c){return '<td class="nc">'+fmtN(colTot[c])+'</td>';}).join('')+'<td class="nc">'+fmtN(grand)+'</td><td class="nc">'+(muted?'':'100%')+'</td><td class="no-print"></td></tr></tfoot>';
+    +cols.map(function(c){return '<td class="nc">'+fmtN(colTot[c])+'</td>';}).join('')+'<td class="nc">'+fmtN(grand)+'</td><td class="nc">'+(muted?'':'100%')+'</td><td class="nc">'+fmtN(list.reduce(function(s,g){return s+g.prev;},0))+'</td><td class="no-print"></td></tr></tfoot>';
   const colToggle=(cc.rest||_fmAllCols)&&!muted?'<div class="no-print" style="text-align:right;margin-bottom:6px"><button class="btn btn-outline btn-xs" onclick="_fmAllCols=!_fmAllCols;doFamilySearch()">'+(_fmAllCols?'상위 6개 헌금명만 보기':'모든 헌금명 열 보기 ('+(cc.cols.length+(cc.rest?cc.rest.length:0))+'종)')+'</button></div>':'';
-  return colToggle+'<div class="tbl-wrap"><table class="tbl fm-tbl" style="min-width:'+(760+cols.length*105)+'px">'+head+body+foot+'</table></div>';
+  return colToggle+'<div class="tbl-wrap"><table class="tbl fm-tbl" style="min-width:'+(865+cols.length*105)+'px">'+head+body+foot+'</table></div>';
 }
 window.doFamilySearch=function(){
   const d=_fmCompute();const list=d.list;
@@ -7170,21 +7184,21 @@ window.printFamily=function(){
     +'td{padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}.r{text-align:right;font-family:Arial}tfoot td{font-weight:700;background:#dbeafe}'
     +'.m{font-size:10px;color:#64748b}@media print{@page{margin:10mm;size:A4 landscape}}</style></head><body>'
     +'<h1>가족별 누적헌금 현황</h1><div class="sub">서부광성교회 · '+d.range.from+' ~ '+d.range.to+(d.type?' · '+escH(d.type):'')+' · 총액 내림차순 · 출력 '+TODAY+(d.excluded.length?' · 제외 '+d.excluded.length+'건 미포함':'')+'</div>'
-    +'<table><thead><tr><th style="width:36px">순위</th><th>가족 / 성도</th><th>헌금명별 합계</th><th style="width:130px;text-align:right">합계(원)</th><th style="width:60px;text-align:right">비중</th></tr></thead><tbody>'
+    +'<table><thead><tr><th style="width:36px">순위</th><th>가족 / 성도 <span style="font-weight:400">(아래: 헌금명별 합계)</span></th><th style="width:130px;text-align:right">합계(원)</th><th style="width:60px;text-align:right">비중</th><th style="width:130px;text-align:right">'+escH(d.prevRange.label)+'</th></tr></thead><tbody>'
     +d.list.map(function(g,i){const types=Object.keys(g.byType).sort(function(a,b){return g.byType[b]-g.byType[a];});
-      return '<tr><td style="text-align:center">'+(i+1)+'</td><td><b>'+escH(g.name)+'</b>'+(g.isFamily?'<div class="m">'+g.members.map(function(m){return escH(m)+' '+fmtN(g.byMember[m]||0);}).join(' · ')+'</div>':'<div class="m">개인</div>')+'</td>'
-        +'<td>'+types.map(function(t){return escH(t)+' <span style="font-family:Arial">'+fmtN(g.byType[t])+'</span>';}).join(' / ')+'</td>'
-        +'<td class="r"><b>'+fmtN(g.total)+'</b></td><td class="r">'+(d.grand?(g.total/d.grand*100).toFixed(1):0)+'%</td></tr>';}).join('')
-    +'</tbody><tfoot><tr><td colspan="3" style="text-align:right">합계 ('+d.list.length+'가구)</td><td class="r">'+fmtN(d.grand)+'</td><td class="r">100%</td></tr></tfoot></table></body></html>');
+      return '<tr><td style="text-align:center">'+(i+1)+'</td><td><b>'+escH(g.name)+'</b>'+(g.isFamily?' <span class="m">가족 '+g.members.length+'</span>':'')
+        +'<div class="m">'+types.map(function(t){return escH(t)+' <span style="font-family:Arial">'+fmtN(g.byType[t])+'</span>';}).join(' / ')+'</div></td>'
+        +'<td class="r"><b>'+fmtN(g.total)+'</b></td><td class="r">'+(d.grand?(g.total/d.grand*100).toFixed(1):0)+'%</td><td class="r">'+(g.prev?fmtN(g.prev):'—')+'</td></tr>';}).join('')
+    +'</tbody><tfoot><tr><td colspan="2" style="text-align:right">합계 ('+d.list.length+'가구)</td><td class="r">'+fmtN(d.grand)+'</td><td class="r">100%</td><td class="r">'+fmtN(d.list.reduce(function(s,g){return s+g.prev;},0))+'</td></tr></tfoot></table></body></html>');
   w.document.close();setTimeout(function(){w.print();},500);
 };
 window.exportFamilyXlsx=function(){
   const d=_fmCompute();if(!d.list.length){alert('조회 결과가 없습니다.');return;}
   if(typeof XLSX==='undefined'){alert('엑셀 라이브러리를 불러오지 못했습니다.');return;}
   const cols=d.type?[d.type]:d.allTypes.slice();
-  const mk=function(list){const rows=[['순위','가족/성도','구분','구성원'].concat(cols,['합계','비중%'])];
-    list.forEach(function(g,i){rows.push([i+1,g.name,g.isFamily?'가족':'개인',g.members.join(', ')].concat(cols.map(function(c){return g.byType[c]||0;}),[g.total,d.grand?Number((g.total/d.grand*100).toFixed(1)):0]));});
-    const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:5},{wch:16},{wch:6},{wch:28}].concat(cols.map(function(){return {wch:12};}),[{wch:14},{wch:7}]);return ws;};
+  const mk=function(list){const rows=[['순위','가족/성도','구분','구성원'].concat(cols,['합계','비중%',d.prevRange.label])];
+    list.forEach(function(g,i){rows.push([i+1,g.name,g.isFamily?'가족':'개인',g.members.join(', ')].concat(cols.map(function(c){return g.byType[c]||0;}),[g.total,d.grand?Number((g.total/d.grand*100).toFixed(1)):0,g.prev]));});
+    const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:5},{wch:16},{wch:6},{wch:28}].concat(cols.map(function(){return {wch:12};}),[{wch:14},{wch:7},{wch:14}]);return ws;};
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,mk(d.list),'가족별누적');
   if(d.excluded.length) XLSX.utils.book_append_sheet(wb,mk(d.excluded),'제외내역');
   XLSX.writeFile(wb,'가족별누적헌금_'+d.range.from+'_'+d.range.to+'.xlsx');
