@@ -2898,6 +2898,41 @@ const setSponsors=function(v){
   if(window._fbSaveAll) window._fbSaveAll('sponsorBook',v);
 };
 const getOffTypes=()=>ST.get('offeringTypes',DEF_OFF_TYPES);
+// 특정 연도에만 쓰는 헌금 종류: 그 해의 보고·조회 목록에만 나오고, 입력 화면과 다른 해에는 안 나옴
+const OFF_TYPE_ONLY_YEARS={'산불헌금':[2025]};
+// 그 기간(연도 목록)에만 쓰는 종류. years 가 null 이면 기간 전체로 보고 모두 돌려줌
+function offTypesOnlyOf(years){
+  const ys=years?years.map(Number):null, base=getOffTypes();
+  return Object.keys(OFF_TYPE_ONLY_YEARS).filter(function(t){
+    return !base.includes(t)&&(!ys||OFF_TYPE_ONLY_YEARS[t].some(function(y){return ys.includes(y);}));
+  });
+}
+// 그 기간의 헌금 종류 목록: 기본 목록 + 그 해에만 쓰는 종류('기타' 바로 앞)
+function getOffTypesOf(years){
+  const base=getOffTypes().slice(), add=offTypesOnlyOf(years);
+  if(!add.length) return base;
+  const at=base.indexOf('기타');
+  base.splice.apply(base,[at>=0?at:base.length,0].concat(add));
+  return base;
+}
+function yearsOfDates(dates){ return [...new Set((dates||[]).map(function(d){return Number(String(d||'').slice(0,4));}).filter(Boolean))]; }
+// 시작일~끝일에 걸친 연도. 둘 다 비면 null(기간 전체)
+function yearsOfRange(from,to){
+  if(!from&&!to) return null;
+  const a=from?Number(from.slice(0,4)):2000, b=to?Number(to.slice(0,4)):CUR_YEAR+1, ys=[];
+  for(let y=a;y<=b;y++) ys.push(y);
+  return ys;
+}
+// 조회 화면의 헌금 종류 선택 칸을 고른 기간에 맞춤: 그 해에만 쓰는 종류를 넣거나 뺌
+function syncOffTypeSel(id,years){
+  const sel=document.getElementById(id); if(!sel) return;
+  const want=offTypesOnlyOf(years);
+  Object.keys(OFF_TYPE_ONLY_YEARS).forEach(function(t){
+    const has=[...sel.options].find(function(o){return o.value===t;});
+    if(want.includes(t)&&!has) sel.add(new Option(t,t));
+    else if(!want.includes(t)&&has){ if(sel.value===t) sel.value=''; has.remove(); }
+  });
+}
 
 // ── 헌금 유형 색상 인덱스 ────────────────────────────────────
 
@@ -4690,7 +4725,7 @@ function renderMonthlyGeneral(ym){
   // 수입 헌금유형 목록
   // ── 수입 항목: 헌금내역DB의 getOffTypes()에서 특별3개 제외 → 자동계산 ──
   const SPECIAL_INC=['건축헌금','전도헌금','지역봉사헌금'];
-  const incTypes=getOffTypes().filter(function(t){ return !SPECIAL_INC.includes(t); });
+  const incTypes=getOffTypesOf([yr]).filter(function(t){ return !SPECIAL_INC.includes(t); });
 
   // ── 지출 항목: 지출내역DB의 getDeptTypes()에서 특별3개 제외 → 자동계산 ──
   // ── 헌금·지출 구분 MAP 기준 ──────────────────────────────────
@@ -5538,6 +5573,7 @@ window.syncOffDateFilter=function(){
 window.doOfferingSearch=function(){
   const ym=document.getElementById('off-fym')?.value||'';
   const dt=document.getElementById('off-fdate')?.value||'';
+  syncOffTypeSel('off-ftype',ym?[ym.slice(0,4)]:null);
   const type=document.getElementById('off-ftype')?.value||'';
   const name=(document.getElementById('off-fname')?.value||'').trim();
   let books=getOfferings();
@@ -5629,6 +5665,7 @@ window.initQueryTab=function(){
 
 window.doQuerySearch=function(){
   const dates=mdDates('qry-date');
+  syncOffTypeSel('qry-type',yearsOfDates(dates));
   const type=document.getElementById('qry-type')?.value||'';
   const name=(document.getElementById('qry-name')?.value||'').trim();
   // 당일헌금내역: 입력일이 조회일과 같고, 차주(nextWeek) 내역은 제외
@@ -5717,6 +5754,7 @@ window.setWeeklyAmt=function(on){
 };
 window.doWeeklySearch=function(){
   const dates=mdDates('wky-date');
+  syncOffTypeSel('wky-type',yearsOfDates(dates));
   const type=document.getElementById('wky-type')?.value||'';
   const name=(document.getElementById('wky-name')?.value||'').trim();
   const showOnline=document.getElementById('wky-online')?.value||'all';
@@ -6581,6 +6619,7 @@ function _fmRange(){
 }
 function _fmCompute(){
   const r=_fmRange();
+  syncOffTypeSel('fm-type',yearsOfRange(r.from,r.to));
   const type=document.getElementById('fm-type')?.value||'';
   const q=(document.getElementById('fm-search')?.value||'').trim();
   const inclSingle=document.getElementById('fm-incl-single')?.checked!==false;
@@ -7493,7 +7532,7 @@ window.renderReceipt=function(){
   const cashInc=totInc-bankInc;
   const cashOut=expenses.filter(function(e){return e.paytype==='현금지급'||e.transfer==='현금';}).reduce(function(s,e){return s+e.amount;},0);
   const remitOut=totOut-cashOut;
-  const genOff=getOffTypes().filter(function(t){return !['건축헌금','전도헌금','지역봉사헌금'].includes(t);});
+  const genOff=getOffTypesOf(yearsOfDates(dates)).filter(function(t){return !['건축헌금','전도헌금','지역봉사헌금'].includes(t);});
   const genDept=getDeptTypes().filter(function(d){return !['건축헌금','전도헌금','사회봉사'].includes(d);});
 
   function offRow(t){
@@ -8132,6 +8171,7 @@ window.switchDataTab=function(tabId,btn,cardId){
 window.dmLoadOfferings=function(){
   const from=document.getElementById('dm-off-from')?.value||'';
   const to=document.getElementById('dm-off-to')?.value||'';
+  syncOffTypeSel('dm-off-type',yearsOfRange(from,to));
   const type=document.getElementById('dm-off-type')?.value||'';
   const name=(document.getElementById('dm-off-name')?.value||'').trim();
   const online=document.getElementById('dm-off-online')?.value||'';
@@ -8149,7 +8189,8 @@ window.dmLoadOfferings=function(){
     const w=width?'style="width:'+width+'"':'';
     if(type==='date') return '<td '+w+'><input class="dm-edit-inp" data-id="'+id+'" data-field="date" type="date" value="'+val+'" style="width:100px;font-size:11px"></td>';
     if(type==='type'){
-      const opts=getOffTypes().map(function(t){return '<option value="'+t+'"'+(t===val?' selected':'')+'>'+t+'</option>';}).join('');
+      const tl=getOffTypes(), ts=(val&&!tl.includes(val))?tl.concat([val]):tl;   // 목록에 없는 종류도 그대로 보이게 (저장 때 다른 종류로 바뀌지 않게)
+      const opts=ts.map(function(t){return '<option value="'+t+'"'+(t===val?' selected':'')+'>'+t+'</option>';}).join('');
       return '<td><select class="dm-edit-inp" data-id="'+id+'" data-field="type" style="width:100px;font-size:11px">'+opts+'</select></td>';
     }
     if(type==='online'){
