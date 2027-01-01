@@ -604,6 +604,12 @@ table.tbl tfoot td{background:linear-gradient(180deg,#dce6f0,#ccd9e8);font-weigh
 .chk-pill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:1.5px solid var(--g4);
   border-radius:20px;font-size:11px;font-weight:700;color:var(--g2);background:#fff;cursor:pointer;user-select:none;white-space:nowrap}
 .md-row{display:flex;gap:6px;align-items:center;margin-top:6px}
+/* 주일 일괄 출력 창: 출력물 한 줄씩 (이름 · 건수 · 부수) */
+.bp-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px dashed #d5dfeb}
+.bp-row b{display:block;font-size:14px;color:#1e293b}
+.bp-row span{display:block;font-size:12px;color:#64748b;margin-top:2px;font-variant-numeric:tabular-nums}
+.bp-row label{display:flex;align-items:center;gap:6px;font-size:13px;color:#475569;white-space:nowrap}
+.bp-row input{width:52px;height:34px;text-align:center;font-family:Arial,sans-serif;font-size:15px;font-weight:700;color:var(--navy);border:1.5px solid var(--g4);border-radius:8px;background:#fff}
 .md-row .finp{flex:1;min-width:0}
 .md-add{margin-top:6px;align-self:flex-start}
 .md-sum{font-size:12px;font-weight:700;margin-bottom:8px}
@@ -818,7 +824,7 @@ table.fm-tbl td{height:44px}
 .fm-list-search button{visibility:hidden;width:20px;height:20px;border-radius:50%;border:none;background:var(--g5);color:var(--g2);cursor:pointer;font-size:12px;line-height:1}
 #fm-list-q-cnt{font-family:var(--fnum);font-size:11px;font-weight:700;color:var(--navy);white-space:nowrap}
 
-.fm-un-steps{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 14px;border-bottom:1px solid var(--g5);background:#fafcff}
+.fm-un-steps{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 14px;border-bottom:1px solid var(--g5);background:#fafcff;position:relative;z-index:3} /* z-index: 가족 검색 목록이 아래 체크 목록에 가려지지 않게 */
 .fm-un-step{background:#fff;border:1px solid var(--g4);border-radius:10px;padding:10px 12px;min-width:0}
 .fm-un-step-hd{font-size:12px;font-weight:700;color:var(--navy);margin-bottom:8px;display:flex;align-items:center;gap:6px}
 .fm-un-step-hd .num{width:20px;height:20px;border-radius:50%;background:var(--navy);color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
@@ -830,7 +836,7 @@ table.fm-tbl td{height:44px}
 .fm-fam-combo{position:relative;flex:1;min-width:220px}
 .fm-fam-combo .fm-list-search{min-width:0}
 #fm-un-fam-q.picked{font-weight:700;color:var(--navy)}
-.fm-fam-list{display:none;position:absolute;left:0;right:0;top:36px;z-index:50;background:#fff;border:1.5px solid var(--navy);border-radius:10px;box-shadow:0 10px 28px rgba(15,35,71,.22);max-height:280px;overflow-y:auto}
+.fm-fam-list{display:none;position:fixed;z-index:50;background:#fff;border:1.5px solid var(--navy);border-radius:10px;box-shadow:0 10px 28px rgba(15,35,71,.22);max-height:280px;overflow-y:auto}
 .fm-fam-list.open{display:block}
 .fm-fam-opt{padding:7px 12px;border-bottom:1px solid var(--g5);cursor:pointer;display:flex;flex-direction:column;gap:1px}
 .fm-fam-opt b{font-size:13px;color:var(--navy)}
@@ -1392,12 +1398,12 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
       let cChanged = false;
       ['offeringTypes','deptTypes','sponsorTypes','recipients',
        'annualBudget','bankActual','deptOfficers','carryover','writers','families','transferDone','famExclude','nameIgnorePrefixes'].forEach(k => {
-        if(data[k] !== undefined) {
+        if(data[k] !== undefined && !(k in _cfgQueue)) {   // 이 기기에서 방금 바꿔 아직 안 보낸 값은 덮지 않음
           if(_lsSetIfChanged(k, data[k])) cChanged = true;
         }
       });
       Object.keys(data).filter(k=>k.startsWith('specialMemo_')||k.startsWith('genMemo_')||k.startsWith('eduSponBudget_')||k.startsWith('bankbal_')).forEach(k=>{
-        if(_lsSetIfChanged(k, data[k])) cChanged = true;
+        if(!(k in _cfgQueue) && _lsSetIfChanged(k, data[k])) cChanged = true;
       });
       // [제거됨] 레거시 data.deptCustomRows 복원 → 660,000 부활 원인
       if(!cChanged) return;
@@ -1412,21 +1418,40 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   }
 
   // ── 저장 함수들 ──
-  // 설정 문서: 서버에 있는 값과 같으면 보내지 않음 (같은 값 반복 저장 = 불필요한 쓰기)
+  // 설정 문서: 서버에 있는 값과 같으면 보내지 않고, 잇따라 바뀐 값은 모아서 한 번에 보냄
+  // (글자를 칠 때마다·체크할 때마다·항목마다 따로 쓰면 쓰기 횟수가 늘고, 쓸 때마다 접속 중인 모든 기기가 설정 문서를 한 번씩 다시 읽음)
   const _cfgLast = {};
-  window._fbSaveConfig = async function(key, value) {
-    let j; try { j = JSON.stringify(value); } catch(e) { j = null; }
-    if(j !== null && j !== undefined && _cfgLast[key] === j) return;
-    try {
-      await setDoc(MAIN_DOC, { [key]: value }, { merge: true });
-      if(j) _cfgLast[key] = j;
+  const CFG_WAIT = 700, CFG_MAX_WAIT = 3000;   // 마지막 변경 뒤 0.7초 기다림, 계속 바뀌어도 3초 안에는 보냄
+  let _cfgQueue = {}, _cfgTimer = null, _cfgFirstAt = 0;
+  function _cfgFlush() {
+    clearTimeout(_cfgTimer); _cfgTimer = null; _cfgFirstAt = 0;
+    const obj = _cfgQueue, keys = Object.keys(obj);
+    if(!keys.length) return Promise.resolve();
+    _cfgQueue = {};
+    return setDoc(MAIN_DOC, obj, { merge: true }).then(() => {
+      keys.forEach(k => { try { _cfgLast[k] = JSON.stringify(obj[k]); } catch(e){} });
       window._fbStatus && window._fbStatus('saved');
-    } catch(e) { console.error('[FB] config 저장 실패:', e.message); }
+    }).catch(e => console.error('[FB] config 저장 실패:', e.message));
+  }
+  window._fbSaveConfig = function(key, value) {
+    let j; try { j = JSON.stringify(value); } catch(e) { j = null; }
+    if(j !== null && j !== undefined && _cfgLast[key] === j) { delete _cfgQueue[key]; return Promise.resolve(); }
+    _cfgQueue[key] = value;
+    const now = Date.now();
+    if(!_cfgFirstAt) _cfgFirstAt = now;
+    clearTimeout(_cfgTimer);
+    _cfgTimer = setTimeout(_cfgFlush, Math.max(0, Math.min(CFG_WAIT, _cfgFirstAt + CFG_MAX_WAIT - now)));
+    return Promise.resolve();
   };
+  // 화면을 닫거나 다른 앱으로 넘어갈 때는 기다리지 않고 바로 보냄
+  window.addEventListener('pagehide', _cfgFlush);
 
   window._fbSaveConfigMulti = async function(obj) {
+    // 같은 값이 묶음에 대기 중이면 빼서 두 번 쓰지 않음
+    Object.keys(obj).forEach(k => { try { if(k in _cfgQueue && JSON.stringify(_cfgQueue[k]) === JSON.stringify(obj[k])) delete _cfgQueue[k]; } catch(e){} });
     try {
       await setDoc(MAIN_DOC, obj, { merge: true });
+      Object.keys(obj).forEach(k => { try { _cfgLast[k] = JSON.stringify(obj[k]); } catch(e){} });
       window._fbStatus && window._fbStatus('saved');
     } catch(e) { console.error('[FB] config multi 저장 실패:', e.message); }
   };
@@ -1487,7 +1512,7 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   // 휴대폰은 다른 앱을 쓰는 동안 연결이 조용히 끊김 → 30초 넘게 가려졌다 돌아오면 다시 이어 바뀐 것을 바로 받음
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', async () => {
-    if(document.hidden){ hiddenAt = Date.now(); return; }
+    if(document.hidden){ hiddenAt = Date.now(); _cfgFlush(); return; }
     if(!window._fbReady || !hiddenAt || Date.now() - hiddenAt < 30000) return;
     hiddenAt = 0;
     try{ await disableNetwork(db); }catch(e){}
@@ -1535,6 +1560,7 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
     <div class="nav-item grp-weekly" data-grp="weekly" data-tab="transfer">💳 송금내역</div>
     <div class="nav-item grp-weekly" data-grp="weekly" data-tab="weekly">📰 주보용 헌금내역</div>
     <div class="nav-item grp-weekly" data-grp="weekly" data-tab="query">📄 당일헌금내역</div>
+    <div class="nav-item grp-weekly" data-grp="weekly" onclick="openBatchPrint()" title="입금전표 1부, 송금 지시표 2부, 주보용 헌금내역 1부를 한 번에 인쇄">🖨️ 주일 일괄 출력</div>
     <!-- 월간업무: 보고서 → 대조·확인 -->
     <div class="nav-sub-lbl" data-grp="monthly">보고서</div>
     <div class="nav-item grp-monthly" data-grp="monthly" data-tab="monthly">📊 월간보고</div>
@@ -2023,7 +2049,10 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
     <div class="g2 mb8">
       <div class="fg"><div class="flbl">기준일</div><input type="date" class="finp" id="rec-date"><div class="md-extra" id="rec-date-extra"></div><button type="button" class="btn btn-outline btn-xs md-add" onclick="mdAdd('rec-date')" title="다른 날짜를 더하면 고른 날짜의 내역을 합쳐서 조회·인쇄합니다">+ 날짜 더하기</button></div>
       <div class="fg"><div class="flbl" style="visibility:hidden">-</div>
-        <button class="btn btn-outline btn-sm" onclick="printSection('receipt-content')">🖨️ 인쇄</button></div>
+        <div class="flex gap8" style="flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" onclick="printSection('receipt-content')">🖨️ 인쇄</button>
+        <button class="btn btn-outline btn-sm" onclick="openBatchPrint()" title="입금전표 1부, 송금 지시표 2부, 주보용 헌금내역 1부를 한 번에 인쇄">🖨️ 주일 일괄 출력</button>
+        </div></div>
     </div>
     <button class="btn btn-navy" onclick="renderReceipt()">🔍 조회</button>
   </div>
@@ -2651,6 +2680,31 @@ table, .num, [data-num] { font-variant-numeric: tabular-nums; }
   <button class="mbar-btn" data-mb="transfer" onclick="mhGo('transfer')"><span class="mbar-ico">💳</span>오늘 송금<i class="mbar-badge" id="mbar-tr-badge"></i></button>
 </nav>
 
+<!-- 주일 일괄 출력: 입금전표 · 송금 지시표 · 주보용 헌금내역을 인쇄 창 하나로 -->
+<div id="bp-modal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center" onclick="if(event.target===this)closeBatchPrint()">
+  <div role="dialog" aria-modal="true" aria-labelledby="bp-title" style="background:#fff;border-radius:14px;max-width:440px;width:92%;box-shadow:0 12px 40px rgba(0,0,0,.25);overflow:hidden">
+    <div style="padding:18px 22px 0">
+      <div id="bp-title" style="font-size:17px;font-weight:800;color:var(--navy)">주일 일괄 출력</div>
+      <div style="font-size:12px;color:#64748b;margin-top:4px">헌금·지출 입력을 마친 뒤 세 가지를 인쇄 창 하나에 모아 찍습니다.</div>
+    </div>
+    <div style="padding:16px 22px 18px">
+      <div class="fg" style="margin-bottom:10px"><div class="flbl">기준일</div>
+        <div class="flex gap8 items-c"><input type="date" class="finp" id="bp-date" onchange="bpInfo()" style="max-width:170px"><span id="bp-day" style="font-size:12px;color:#64748b"></span></div>
+      </div>
+      <div class="bp-rows">
+        <div class="bp-row"><div><b>입금전표</b><span id="bp-i-rec"></span></div><label><input type="number" id="bp-n-rec" min="0" max="5" value="1" aria-label="입금전표 부수">부</label></div>
+        <div class="bp-row"><div><b>송금 지시표</b><span id="bp-i-tr"></span></div><label><input type="number" id="bp-n-tr" min="0" max="5" value="2" aria-label="송금 지시표 부수">부</label></div>
+        <div class="bp-row"><div><b>주보용 헌금내역</b><span id="bp-i-wky"></span></div><label><input type="number" id="bp-n-wky" min="0" max="5" value="1" aria-label="주보용 헌금내역 부수">부</label></div>
+      </div>
+      <div style="font-size:12px;color:#94a3b8;margin-top:10px;line-height:1.6">위 순서대로 나옵니다. 세 화면의 조회 날짜도 이 기준일로 맞춰집니다.</div>
+    </div>
+    <div style="display:flex;gap:8px;padding:14px 22px;background:#f8fafc;border-top:1px solid #e8eff6;justify-content:flex-end">
+      <button class="btn btn-outline" onclick="closeBatchPrint()">취소</button>
+      <button class="btn btn-navy" id="bp-go" onclick="runBatchPrint()">🖨️ 일괄 출력</button>
+    </div>
+  </div>
+</div>
+
 <!-- 중복 입력 확인 모달 -->
 <div id="dup-modal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center">
   <div style="background:#fff;border-radius:14px;max-width:480px;width:92%;box-shadow:0 12px 40px rgba(0,0,0,.25);overflow:hidden">
@@ -2726,7 +2780,12 @@ const DEF_OFF_TYPES=['십일조헌금','월정헌금','감사헌금','주일헌�
 const DEF_DEPT_TYPES=['총무부','관리부','차량부','친교부','미화부','선교부','경조부','예배부','영상매체부','교육부','교육부찬조','장학위원회','재정부','감사부','건축대출금상환','기타(예비비)','건축헌금','전도헌금','사회봉사'];
 const DEF_SPON_TYPES=['교육부찬조(미지정)','교육부찬조(청년부)','교육부찬조(중고등부)','교육부찬조(아동부)','교육부찬조(유치부)','영상찬조','야외예배찬조','꽃꽂이찬조','기타찬조'];
 const DEF_WRITERS=['이광원','유치주','하태식','김종우'];
-function getWriters(){return ST.get('writers',DEF_WRITERS);}
+// 헌금 입력 화면에서 처음 보이는 작성자. 목록에 있으면 맨 앞에 둠 (바꾸려면 이 이름만 고침)
+const FIRST_WRITER='김원희';
+function getWriters(){
+  const w=ST.get('writers',DEF_WRITERS);
+  return Array.isArray(w)&&w.indexOf(FIRST_WRITER)>0?[FIRST_WRITER].concat(w.filter(x=>x!==FIRST_WRITER)):w;
+}
 
 // 수취자 계좌 DB (지출내역정리 PDF 기반)
 const DEF_RECIPIENTS=[
@@ -3176,7 +3235,7 @@ function buildInputSheet(num){
       <div class="card-title" style="margin-bottom:10px">기본 정보</div>
       <div class="fg"><div class="flbl">입력일자 (수정 가능)</div><input type="date" class="finp" id="s${num}-date" value="${TODAY}"></div>
       <div class="fg"><div class="flbl">작성자</div>
-        <select class="fsel" id="s${num}-writer">${getWriters().map(w=>`<option ${w===st.writer?'selected':''}>${w}</option>`).join('')}
+        <select class="fsel" id="s${num}-writer">${getWriters().map(w=>`<option>${w}</option>`).join('')}
           </select>
           <button type="button" class="btn btn-outline btn-sm" style="height:28px;padding:0 8px;font-size:11px;margin-left:4px"
             onclick="addWriterFromInput(${num})" title="작성자 추가">＋</button></div>
@@ -6048,11 +6107,19 @@ window.toggleTransferDone=function(dk){
   setTransferDone(m);
   doTransferSearch();
 };
-window.printTransfer=function(){
+// 송금 지시표 인쇄 CSS · 본문 (송금표 인쇄와 주일 일괄 출력이 같이 씀)
+const TRANSFER_PRINT_CSS='*{box-sizing:border-box;margin:0;padding:0}body{font-family:"Noto Sans KR",sans-serif;font-size:12px;padding:20px;color:#1e293b}'
+    +'h1{font-size:18px;text-align:center;margin-bottom:4px}.sub-t{text-align:center;color:#64748b;font-size:11px;margin-bottom:16px}'
+    +'table{width:100%;border-collapse:collapse}th{background:#1e3a5f;color:#fff;padding:7px 10px;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+    +'td{padding:7px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top}tr.sub td{border-bottom:2px solid #cbd5e1;background:#f8fafc}'
+    +'tfoot td{font-weight:700;font-size:14px;background:#dbeafe}.sign{display:flex;justify-content:flex-end;gap:40px;margin-top:30px;font-size:12px}.sign div{text-align:center}.sign .ln{display:block;width:120px;border-bottom:1px solid #333;height:30px;margin-bottom:4px}'
+    +'@media print{@page{margin:10mm}}';
+// 조회된 송금 묶음이 없으면 '' 을 돌려줌
+function _transferPrintBody(){
   const from=document.getElementById('tr-date')?.value||TODAY;
   const to=document.getElementById('tr-date-to')?.value||from;
   const groups=document.getElementById('tr-groups');
-  if(!groups||!groups.querySelector('.tr-group')){alert('먼저 조회하세요.');return;}
+  if(!groups||!groups.querySelector('.tr-group')) return '';
   const rows=[];
   groups.querySelectorAll('.tr-group').forEach(function(g,i){
     const name=g.querySelector('.tr-name')?.childNodes[0]?.textContent?.trim()||'';
@@ -6066,20 +6133,19 @@ window.printTransfer=function(){
       +'<tr class="sub"><td></td><td colspan="4" style="padding:2px 10px 8px">'+items+'</td></tr>');
   });
   const total=document.querySelector('#tr-stats .stat.red .stat-val')?.textContent||'';
-  const w=window.open('','_blank','width=900,height=700');
-  w.document.write('<html><head><title>송금표 '+from+'</title><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&display=swap" rel="stylesheet">'
-    +'<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:"Noto Sans KR",sans-serif;font-size:12px;padding:20px;color:#1e293b}'
-    +'h1{font-size:18px;text-align:center;margin-bottom:4px}.sub-t{text-align:center;color:#64748b;font-size:11px;margin-bottom:16px}'
-    +'table{width:100%;border-collapse:collapse}th{background:#1e3a5f;color:#fff;padding:7px 10px;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
-    +'td{padding:7px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top}tr.sub td{border-bottom:2px solid #cbd5e1;background:#f8fafc}'
-    +'tfoot td{font-weight:700;font-size:14px;background:#dbeafe}.sign{display:flex;justify-content:flex-end;gap:40px;margin-top:30px;font-size:12px}.sign div{text-align:center}.sign .ln{display:block;width:120px;border-bottom:1px solid #333;height:30px;margin-bottom:4px}'
-    +'@media print{@page{margin:10mm}}</style></head><body>'
-    +'<h1>송금 지시표</h1><div class="sub-t">서부광성교회 · 기준일 '+from+(to!==from?' ~ '+to:'')+' · 출력 '+TODAY+'</div>'
+  return '<h1>송금 지시표</h1><div class="sub-t">서부광성교회 · 기준일 '+from+(to!==from?' ~ '+to:'')+' · 출력 '+TODAY+'</div>'
     +'<table><thead><tr><th style="width:36px">#</th><th style="width:120px">수취자</th><th>계좌번호</th><th style="width:140px;text-align:right">송금액</th><th style="width:50px">확인</th></tr></thead>'
     +'<tbody>'+rows.join('')+'</tbody>'
     +'<tfoot><tr><td colspan="3" style="text-align:right">합계</td><td style="text-align:right;font-family:Arial">'+escH(total)+'원</td><td></td></tr></tfoot></table>'
-    +'<div class="sign"><div><span class="ln"></span>작성</div><div><span class="ln"></span>확인</div><div><span class="ln"></span>승인</div></div>'
-    +'</body></html>');
+    +'<div class="sign"><div><span class="ln"></span>작성</div><div><span class="ln"></span>확인</div><div><span class="ln"></span>승인</div></div>';
+}
+window.printTransfer=function(){
+  const body=_transferPrintBody();
+  if(!body){alert('먼저 조회하세요.');return;}
+  const from=document.getElementById('tr-date')?.value||TODAY;
+  const w=window.open('','_blank','width=900,height=700');
+  w.document.write('<html><head><title>송금표 '+from+'</title><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&display=swap" rel="stylesheet">'
+    +'<style>'+TRANSFER_PRINT_CSS+'</style></head><body>'+body+'</body></html>');
   w.document.close();setTimeout(function(){w.print();},500);
 };
 
@@ -6483,11 +6549,18 @@ let _fmEditing={};        // 행 편집모드 {key:true}
 let _fmRowSel={};         // 행 선택 {key:true} (묶기용)
 let _fmAllCols=false;     // 헌금명 열 전체 보기
 let _fmMergeOpen=false;
+const FM_FIRST_YEAR=2025;  // 연도 목록에 늘 보이는 첫 해
+// 고른 기간에 헌금이 없을 때: 장부에 자료가 언제부터 있는지 같이 알려 줌
+function _fmEmptyMsg(r){
+  const first=getOfferings().reduce(function(m,e){return e.date&&(!m||e.date<m)?e.date:m;},'');
+  return '<div class="tbl-empty">해당 기간에 헌금 내역이 없습니다'+(first&&r&&r.to<first?'<br><span style="font-size:12px">이 프로그램 장부에는 '+first+' 헌금부터 들어 있습니다. 그 전 자료는 관리 메뉴의 「엑셀 파일 업로드」로 넣으면 여기에 나옵니다.</span>':'')+'</div>';
+}
 window.initFamilyTab=function(){
   const ys=document.getElementById('fm-year');
   if(ys&&!ys.options.length){
     const years=[...new Set(getOfferings().map(function(e){return (e.date||'').slice(0,4);}).filter(Boolean))].sort().reverse();
-    if(!years.includes(String(CUR_YEAR))) years.unshift(String(CUR_YEAR));
+    for(let y=FM_FIRST_YEAR;y<=CUR_YEAR;y++){ if(!years.includes(String(y))) years.push(String(y)); }   // 자료가 없는 해도 고를 수 있게
+    years.sort().reverse();
     ys.innerHTML=years.map(function(y){return '<option value="'+y+'"'+(y==String(CUR_YEAR)?' selected':'')+'>'+y+'년</option>';}).join('')+'<option value="custom">직접 지정</option>';
   }
   const ts=document.getElementById('fm-type');
@@ -6733,7 +6806,7 @@ window.doFamilySearch=function(){
   _fmRenderMergeBar(list);
 
   const el=document.getElementById('fm-list');if(!el) return;
-  el.innerHTML=list.length?_fmTable(list,d,{checkedUn:checkedUn.length}):'<div class="tbl-empty">해당 기간에 헌금 내역이 없습니다</div>';
+  el.innerHTML=list.length?_fmTable(list,d,{checkedUn:checkedUn.length}):_fmEmptyMsg(d.range);
 
   // ④ 제외 내역 (펼치기/접기)
   const ex=document.getElementById('fm-excluded-wrap');
@@ -6942,6 +7015,16 @@ function _fmComboItems(q){
   return getFamilies().filter(function(f){return !q||f.name.toLowerCase().includes(q)||(f.members||[]).some(function(m){return String(m).toLowerCase().includes(q);});})
     .sort(function(a,b){return a.name.localeCompare(b.name,'ko');});
 }
+// 목록을 화면 기준(fixed)으로 입력 칸 바로 아래에 놓음 — 아래 체크 목록에 가려지거나 패널 밖으로 잘리지 않게. 아래 자리가 좁으면 위로 엶
+function _fmFamListPlace(){
+  const l=document.getElementById('fm-un-fam-list'), c=l&&l.closest('.fm-fam-combo'); if(!l||!c||!l.classList.contains('open')) return;
+  const r=c.getBoundingClientRect(), below=window.innerHeight-r.bottom-12, above=r.top-12, up=below<160&&above>below;
+  l.style.left=r.left+'px'; l.style.width=r.width+'px';
+  l.style.maxHeight=Math.max(120,Math.min(280,up?above:below))+'px';
+  if(up){ l.style.top='auto'; l.style.bottom=(window.innerHeight-r.top+4)+'px'; } else { l.style.bottom='auto'; l.style.top=(r.bottom+4)+'px'; }
+}
+window.addEventListener('scroll',function(ev){ if(!ev.target||ev.target.id!=='fm-un-fam-list') _fmFamListPlace(); },true);
+window.addEventListener('resize',_fmFamListPlace);
 window.fmFamComboOpen=function(){ const l=document.getElementById('fm-un-fam-list'); if(l){ l.classList.add('open'); fmFamComboFilter(); } };
 window.fmFamComboFilter=function(){
   const inp=document.getElementById('fm-un-fam-q'); const l=document.getElementById('fm-un-fam-list'); if(!inp||!l) return;
@@ -6952,6 +7035,7 @@ window.fmFamComboFilter=function(){
       return '<div class="fm-fam-opt'+(i===0?' on':'')+'" data-id="'+escH(f.id)+'" onmousedown="event.preventDefault();fmFamComboPick(\''+_q(f.id)+'\')"><b>'+escH(f.name)+'</b><small>'+(f.members||[]).length+'명 · '+mem+'</small></div>';
     }).join('')+(items.length>50?'<div class="fm-fam-more">… '+(items.length-50)+'개 더 (검색어를 더 입력하세요)</div>':'')
     :'<div class="fm-fam-more">일치하는 가족이 없습니다 — "새 가족으로 만들기"를 사용하세요</div>';
+  _fmFamListPlace();
 };
 window.fmFamComboKey=function(ev){
   const l=document.getElementById('fm-un-fam-list'); if(!l) return;
@@ -6980,7 +7064,7 @@ function _fmUnLightRefresh(){
   const el=document.getElementById('fm-list'); if(!el) return;
   const wrap=el.querySelector('.tbl-wrap'); const sx=wrap?wrap.scrollLeft:0;
   const d=_fmCompute();
-  el.innerHTML=d.list.length?_fmTable(d.list,d,{checkedUn:(window._fmUnChecked||[]).length}):'<div class="tbl-empty">해당 기간에 헌금 내역이 없습니다</div>';
+  el.innerHTML=d.list.length?_fmTable(d.list,d,{checkedUn:(window._fmUnChecked||[]).length}):_fmEmptyMsg(d.range);
   const w2=el.querySelector('.tbl-wrap'); if(w2) w2.scrollLeft=sx;
   fmListFilter();
 }
@@ -7485,7 +7569,7 @@ window.renderReceipt=function(){
     +'<div id="rct-dep-note" class="rct-dep-note" style="display:none;margin-top:8px;border:1px solid #e8c88a;background:#fffaf0;border-radius:6px;padding:6px 10px;font-size:10px;line-height:1.6;color:#5a4220"></div>'
     +'<div style="margin-top:30px;padding-top:14px;border-top:2px solid #c8d8e8;text-align:center;font-size:15px;font-weight:900;color:var(--navy);letter-spacing:2px">서부광성교회</div>';
   showResult('rec-result');
-  try{ if(window.depFillReceiptNote) depFillReceiptNote(dates); }catch(e){}
+  try{ if(window.depFillReceiptNote) window._recNoteP=depFillReceiptNote(dates); }catch(e){}
 };
 
 
@@ -9394,29 +9478,10 @@ const MONTHLY_FILL_JS=`(function(){
     set(x); while(x>26 && pg.scrollHeight>PAGE){ x--; set(x); }
   });
 })();`;
-window.printSection=function(areaId){
-  const area=document.getElementById(areaId);
-  if(!area) return;
-  const titleMap = {
-    'receipt-content':'입금전표',
-    'qry-print-area':'헌금내역 조회',
-    'wky-print-area':'주보용 헌금내역',
-    'spon-print-area':'찬조내역',
-    'spon-edu-print-area':'교육부찬조 배분현황',
-    'monthly-print-area':'월간 수입지출 보고',
-    'deptreport-print-area':'부서별 예산집행보고서',
-    'finsearch-content':'재정현황 검색결과'
-  };
-  const title = '서부광성교회 — ' + (titleMap[areaId]||'출력');
-  // 입금전표는 좌우 2단 표가 넓어 가로(landscape)로 인쇄 → 잘림 방지
-  const isReceipt = (areaId==='receipt-content');
+// 인쇄 창 공통 CSS (printSection 과 주일 일괄 출력이 같이 씀)
+function _printSectionCss(isReceipt){
   const pageOrient = 'A4 portrait'; // 입금전표 포함 모두 세로형
-  const printWin=window.open('','_blank','width=800,height=600');
-  printWin.document.write(`\u003c!DOCTYPE html>\u003chtml>\u003chead>
-    <meta charset="UTF-8">
-    <title>${title}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&display=swap" rel="stylesheet">
-    \u003cstyle>
+  return `
       *{box-sizing:border-box;margin:0;padding:0}
       body{font-family:'Nanum Gothic','Malgun Gothic',sans-serif;font-size:12px;padding:16px;color:#2c3e50}
       @page{margin:8mm;size:${pageOrient}}
@@ -9500,7 +9565,31 @@ window.printSection=function(areaId){
       .rpt-inc-section{page-break-after:always}
       .sum2{background:#fff3cd!important;font-weight:900!important;-webkit-print-color-adjust:exact}
       .sum1{background:#e8eff6!important;font-weight:900!important;-webkit-print-color-adjust:exact}
-    <\/style>
+    `;
+}
+window.printSection=function(areaId){
+  const area=document.getElementById(areaId);
+  if(!area) return;
+  const titleMap = {
+    'receipt-content':'입금전표',
+    'qry-print-area':'헌금내역 조회',
+    'wky-print-area':'주보용 헌금내역',
+    'spon-print-area':'찬조내역',
+    'spon-edu-print-area':'교육부찬조 배분현황',
+    'monthly-print-area':'월간 수입지출 보고',
+    'deptreport-print-area':'부서별 예산집행보고서',
+    'finsearch-content':'재정현황 검색결과'
+  };
+  const title = '서부광성교회 — ' + (titleMap[areaId]||'출력');
+  // 입금전표는 좌우 2단 표가 넓어 가로(landscape)로 인쇄 → 잘림 방지
+  const isReceipt = (areaId==='receipt-content');
+  const pageOrient = 'A4 portrait'; // 입금전표 포함 모두 세로형
+  const printWin=window.open('','_blank','width=800,height=600');
+  printWin.document.write(`\u003c!DOCTYPE html>\u003chtml>\u003chead>
+    <meta charset="UTF-8">
+    <title>${title}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&display=swap" rel="stylesheet">
+    \u003cstyle>${_printSectionCss(isReceipt)}<\/style>
   <\/head>\u003cbody>`);
   const now=nowKST();
   const dateStr=now.getUTCFullYear()+'년 '+(now.getMonth()+1)+'월 '+now.getDate()+'일';
@@ -9515,6 +9604,84 @@ window.printSection=function(areaId){
   printWin.document.close();
   printWin.focus();
   setTimeout(function(){printWin.print();printWin.close();},400);
+};
+
+// ============================================================
+// 🖨️ 주일 일괄 출력 — 입금전표 · 송금 지시표 · 주보용 헌금내역을 인쇄 창 하나로
+//   세 화면을 기준일로 조회한 뒤, 화면에 그려진 내용을 그대로 모아 한 번에 인쇄한다.
+//   출력물마다 CSS 가 달라서 서로 섞이지 않게 구역별 Shadow DOM 에 넣는다.
+// ============================================================
+function _bpData(d){
+  const off=getOfferings(), exp=getExpenses().filter(function(e){return e.date===d;});
+  const rem=exp.filter(function(e){return (e.paytype||'송금지급')==='송금지급';});
+  return {
+    off:off.filter(function(e){return e.date===d;}).length, exp:exp.length,
+    trGroups:new Set(rem.map(trGroupKey)).size, trSum:rem.reduce(function(s,e){return s+Number(e.amount||0);},0),
+    wky:off.filter(function(e){return e.nextWeek?e.displayWeek===d:e.date===d;}).length
+  };
+}
+window.openBatchPrint=function(){
+  const m=document.getElementById('bp-modal'); if(!m) return;
+  document.getElementById('bp-date').value=getLastSunday();
+  bpInfo(); m.style.display='flex';
+  const go=document.getElementById('bp-go'); if(go) go.focus();
+};
+window.closeBatchPrint=function(){ const m=document.getElementById('bp-modal'); if(m) m.style.display='none'; };
+window.bpInfo=function(){
+  const d=document.getElementById('bp-date').value; if(!d) return;
+  const x=_bpData(d), set=function(id,t){ const el=document.getElementById(id); if(el) el.textContent=t; };
+  set('bp-day',dayKor(d)+'요일'+(d===getLastSunday()?' (지난 주일)':''));
+  set('bp-i-rec','헌금 '+x.off+'건, 지출 '+x.exp+'건');
+  set('bp-i-tr',x.trGroups?'송금 '+x.trGroups+'곳, '+fmtN(x.trSum)+'원':'송금할 지출 없음 (빼고 인쇄)');
+  set('bp-i-wky',x.wky?'헌금 '+x.wky+'건, 금액 '+(getWeeklyAmt()?'표시':'미표시'):'헌금 없음 (빼고 인쇄)');
+};
+window.runBatchPrint=async function(){
+  const d=document.getElementById('bp-date').value;
+  if(!d){ alert('기준일을 골라 주세요.'); return; }
+  const num=function(id){ return Math.max(0,Math.min(5,parseInt(document.getElementById(id).value,10)||0)); };
+  const cnt={rec:num('bp-n-rec'),tr:num('bp-n-tr'),wky:num('bp-n-wky')}, x=_bpData(d);
+  if(!x.trGroups) cnt.tr=0;
+  if(!x.wky) cnt.wky=0;
+  if(!(x.off+x.exp)){ alert(d+' 에 입력된 헌금·지출이 없습니다. 기준일을 확인해 주세요.'); return; }
+  if(!(cnt.rec+cnt.tr+cnt.wky)){ alert('부수를 1 이상으로 넣어 주세요.'); return; }
+  // 인쇄 창은 누른 즉시 열어 둔다 (조회를 기다린 뒤에 열면 팝업 차단에 걸림)
+  const w=window.open('','_blank','width=900,height=700');
+  if(!w){ alert('팝업이 막혀 인쇄 창을 열지 못했습니다. 주소창 오른쪽에서 팝업 허용을 누른 뒤 다시 눌러 주세요.'); return; }
+  w.document.write('\u003c!DOCTYPE html>\u003chtml>\u003chead><meta charset="UTF-8"><title>주일 일괄 출력 '+d+'</title>'
+    +'<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&family=Noto+Sans+KR:wght@400;700;800&display=swap" rel="stylesheet">'
+    +'\u003cstyle>@page{margin:8mm;size:A4 portrait}html,body{margin:0;padding:0}'
+    +'.bp-sec{display:block;break-after:page;page-break-after:always}.bp-sec:last-child{break-after:auto;page-break-after:auto}'
+    +'.bp-wait{font:14px sans-serif;padding:24px;color:#555}<\/style><\/head>\u003cbody><p class="bp-wait">인쇄할 내용을 준비하고 있습니다.</p><\/body><\/html>');
+  w.document.close();
+  closeBatchPrint();
+  // 세 화면을 기준일로 맞춰 조회 (걸러 보던 조건은 풀어 전체가 찍히게)
+  const setV=function(id,v){ const el=document.getElementById(id); if(el) el.value=v; };
+  setV('rec-date',d); mdClear('rec-date');
+  setV('tr-date',d); setV('tr-date-to',d); setV('tr-paytype','송금지급');
+  const hd=document.getElementById('tr-hide-done'); if(hd) hd.checked=false;
+  setV('wky-date',d); mdClear('wky-date'); setV('wky-name',''); setV('wky-type',''); setV('wky-online','');
+  try{
+    renderReceipt(); doTransferSearch(); doWeeklySearch();
+    // 입금전표 아래 ATM 입금 확인 줄은 서버에서 읽어 오므로 잠깐 기다림 (4초 넘으면 그냥 진행)
+    await Promise.race([Promise.resolve(window._recNoteP).catch(function(){}), new Promise(function(r){setTimeout(r,4000);})]);
+  }catch(e){ try{w.close();}catch(_){ } alert('인쇄할 내용을 만들지 못했습니다: '+e.message); return; }
+  const now=nowKST(), dateStr=now.getUTCFullYear()+'년 '+(now.getMonth()+1)+'월 '+now.getDate()+'일';
+  const head=function(t){ return '<h2>서부광성교회 — '+t+'</h2><div class="print-date">출력일: '+dateStr+'</div>'; };
+  const secs=[], add=function(n,css,html){ for(let i=0;i<n;i++) secs.push({css:css,html:html}); };
+  add(cnt.rec,_printSectionCss(true),head('입금전표')+document.getElementById('receipt-content').innerHTML);
+  add(cnt.tr,TRANSFER_PRINT_CSS,_transferPrintBody());
+  add(cnt.wky,_printSectionCss(false),head('주보용 헌금내역')+document.getElementById('wky-print-area').innerHTML);
+  if(w.closed) return;
+  const doc=w.document; doc.body.innerHTML='';
+  secs.forEach(function(s){
+    const host=doc.createElement('div'); host.className='bp-sec';
+    // 구역 CSS 의 body 규칙은 구역 상자(:host)에 걸리게 바꿈
+    host.attachShadow({mode:'open'}).innerHTML='<style>'+s.css.replace(/\bbody\{/g,':host{')+'</style>'+s.html;
+    doc.body.appendChild(host);
+  });
+  w.focus();
+  setTimeout(function(){ try{ w.print(); w.close(); }catch(e){} },700);
+  if(!x.trGroups&&num('bp-n-tr')) showToast('송금할 지출이 없어 송금 지시표는 빼고 인쇄했습니다',3000);
 };
 
 // ============================================================
